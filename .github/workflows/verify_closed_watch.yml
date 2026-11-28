@@ -1,0 +1,94 @@
+name: Closed watch delivery, dev vs PR (temporary)
+
+on:
+  push:
+    branches:
+      - 'ci/verify-closed-watch'
+
+jobs:
+  closed-watch:
+    name: ClosedWatchDeliveryTests on ${{ matrix.target }}
+    runs-on: macos-26
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dev, pr]
+    steps:
+      - name: Select newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$XCODE" ] && XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          echo "::notice title=Xcode (${{ matrix.target }})::$(xcodebuild -version | head -1)"
+
+      - name: Checkout PR code
+        if: matrix.target == 'pr'
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Checkout nightscout/Trio dev
+        if: matrix.target == 'dev'
+        uses: actions/checkout@v5
+        with:
+          repository: nightscout/Trio
+          ref: dev
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Same one-line type annotation as on the PR test branch (Xcode 26 cannot type-check it)
+        run: |
+          python3 - <<'PY'
+          p = "TrioTests/TherapyProfileTests/TherapyProfileManagerTests.swift"
+          s = open(p).read()
+          old = "        let fullDay = (0 ..< 48).map { ($0 * 1800, (Double($0 + 1) * 5).rounded() / 100) }\n"
+          new = ("        let fullDay: [(Int, Double)] = (0 ..< 48).map { index -> (Int, Double) in\n"
+                 "            (index * 1800, (Double(index + 1) * 5).rounded() / 100)\n"
+                 "        }\n")
+          if old in s:
+              open(p, "w").write(s.replace(old, new))
+              print("patched")
+          else:
+              print("already annotated")
+          PY
+          git log -1 --format='%h %s'
+          echo "::notice title=Commit (${{ matrix.target }})::$(git log -1 --format='%h %s')"
+
+      - name: Pick simulator
+        run: |
+          xcrun simctl list devices available -j > devices.json
+          ID=$(python3 -c 'import json
+          d = json.load(open("devices.json"))["devices"]
+          rts = sorted((r for r in d if "iOS" in r), key=lambda r: [int(x) for x in r.rsplit("-", 2)[-2:] if x.isdigit()])
+          print(next(x["udid"] for r in reversed(rts) for x in d[r] if "iPhone" in x["name"]))')
+          echo "IPHONE_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild -resolvePackageDependencies -workspace Trio.xcworkspace -scheme "Trio Tests" \
+            -onlyUsePackageVersionsFromResolvedFile
+          xcodebuild build-for-testing -workspace Trio.xcworkspace -scheme "Trio Tests" \
+            -destination "platform=iOS Simulator,id=$IPHONE_ID" \
+            -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation -skipMacroValidation -quiet \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" 2>&1 | tee build.log
+
+      - name: Run ClosedWatchDeliveryTests 5 times
+        run: |
+          results=""
+          for i in 1 2 3 4 5; do
+            if xcodebuild test-without-building -workspace Trio.xcworkspace -scheme "Trio Tests" \
+                 -destination "platform=iOS Simulator,id=$IPHONE_ID" \
+                 -only-testing:TrioTests/ClosedWatchDeliveryTests > run$i.log 2>&1; then
+              outcome=passed
+            else
+              outcome=FAILED
+            fi
+            ran=$(grep -cE 'Test "With the watch app closed each phone change reaches the watch" (passed|failed)' run$i.log)
+            detail=$(grep -E 'Expectation failed|Issue recorded|timed out|failed after' run$i.log | head -3 | tr '\n' ' ')
+            results="${results}run $i: $outcome (test lines: $ran) $detail%0A"
+          done
+          echo "::notice title=${{ matrix.target }} results::$results"
