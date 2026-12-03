@@ -1034,6 +1034,57 @@ private final class RemoteControlTestAssembly: Assembly {
         #expect(remoteControl.pendingRemoteBolus == nil)
     }
 
+    private func mealPayload(sentAt date: Date, extraFields: String) throws -> CommandPayload {
+        try JSONDecoder().decode(CommandPayload.self, from: Data("""
+        {"user":"c","command_type":"meal","timestamp":\(date.timeIntervalSince1970),\(extraFields)}
+        """.utf8))
+    }
+
+    @Test(
+        "A meal with a negative amount stores nothing and boluses nothing",
+        arguments: [
+            #""carbs":-50,"bolus_amount":1"#,
+            #""carbs":20,"fat":-10,"bolus_amount":1"#,
+            #""carbs":20,"protein":-10,"bolus_amount":1"#,
+            #""carbs":-50"#
+        ]
+    ) func testMealNegativeAmountRejected(fields: String) async throws {
+        let now = Date()
+
+        try await remoteControl.handleMealCommand(mealPayload(sentAt: now.addingTimeInterval(-60), extraFields: fields))
+
+        #expect(try await carbEntryCount() == 0)
+        #expect(remoteControl.pendingRemoteBolus == nil)
+    }
+
+    @Test(
+        "A meal timed outside one day back to 12 hours ahead stores nothing and boluses nothing",
+        arguments: [-25.0 * 3600, 13.0 * 3600, -100.0 * 24 * 3600]
+    ) func testMealOutOfRangeTimeRejected(offset: TimeInterval) async throws {
+        let now = Date()
+        let scheduled = now.addingTimeInterval(offset).timeIntervalSince1970
+
+        try await remoteControl.handleMealCommand(mealPayload(
+            sentAt: now.addingTimeInterval(-60),
+            extraFields: #""carbs":20,"bolus_amount":1,"scheduled_time":"# + "\(scheduled)"
+        ))
+
+        #expect(try await carbEntryCount() == 0)
+        #expect(remoteControl.pendingRemoteBolus == nil)
+    }
+
+    @Test("A meal timed within the window is stored") func testMealInRangeTimeStored() async throws {
+        let now = Date()
+        let scheduled = now.addingTimeInterval(-2 * 3600).timeIntervalSince1970
+
+        try await remoteControl.handleMealCommand(mealPayload(
+            sentAt: now.addingTimeInterval(-60),
+            extraFields: #""carbs":20,"scheduled_time":"# + "\(scheduled)"
+        ))
+
+        #expect(try await carbEntryCount() == 1)
+    }
+
     @Test("An expired pending bolus is cleared when the guard reads it") func testExpiredPendingCleared() async throws {
         let expired = RemoteTreatmentGuard.InFlightBolus(
             date: Date().addingTimeInterval(-RemoteTreatmentGuard.pendingBolusRetention - 60),

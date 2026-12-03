@@ -3,39 +3,59 @@ import Foundation
 extension TrioRemoteControl {
     static let remoteMealNote = "📡"
 
+    /// Rejection message for the values of a `meal` command, or nil when they may be stored.
+    ///
+    /// At least one of carbs, fat and protein must be given; none may be negative or above its maximum. A meal time
+    /// must lie within the window `edit_meal` accepts (`validateMealAge`): no more than one day back, 12 hours ahead.
+    static func validateMealInput(
+        carbs: Int?,
+        fat: Int?,
+        protein: Int?,
+        scheduledTime: TimeInterval?,
+        maxCarbs: Decimal,
+        maxFat: Decimal,
+        maxProtein: Decimal,
+        now: Date = Date()
+    ) -> String? {
+        guard carbs != nil || fat != nil || protein != nil else {
+            return "Command rejected: meal data is incomplete or invalid."
+        }
+        guard (carbs ?? 0) >= 0, (fat ?? 0) >= 0, (protein ?? 0) >= 0 else {
+            return "Command rejected: meal amounts cannot be negative."
+        }
+        if let carbs, Decimal(carbs) > maxCarbs {
+            return "Command rejected: carbs amount (\(carbs)g) exceeds the maximum allowed (\(maxCarbs)g)."
+        }
+        if let fat, Decimal(fat) > maxFat {
+            return "Command rejected: fat amount (\(fat)g) exceeds the maximum allowed (\(maxFat)g)."
+        }
+        if let protein, Decimal(protein) > maxProtein {
+            return "Command rejected: protein amount (\(protein)g) exceeds the maximum allowed (\(maxProtein)g)."
+        }
+        if let scheduledTime {
+            return validateMealAge(Date(timeIntervalSince1970: scheduledTime), now: now, label: "meal time")
+        }
+        return nil
+    }
+
     func handleMealCommand(_ payload: CommandPayload) async throws {
-        guard payload.carbs != nil || payload.fat != nil || payload.protein != nil else {
-            await logError("Command rejected: meal data is incomplete or invalid.", payload: payload)
-            return
-        }
-
-        let carbsDecimal = payload.carbs != nil ? Decimal(payload.carbs!) : nil
-        let fatDecimal = payload.fat != nil ? Decimal(payload.fat!) : nil
-        let proteinDecimal = payload.protein != nil ? Decimal(payload.protein!) : nil
-
         let settings = await TrioApp.resolver.resolve(SettingsManager.self)?.settings
-        let maxCarbs = settings?.maxCarbs ?? Decimal(0)
-        let maxFat = settings?.maxFat ?? Decimal(0)
-        let maxProtein = settings?.maxProtein ?? Decimal(0)
+        if let rejection = Self.validateMealInput(
+            carbs: payload.carbs,
+            fat: payload.fat,
+            protein: payload.protein,
+            scheduledTime: payload.scheduledTime,
+            maxCarbs: settings?.maxCarbs ?? Decimal(0),
+            maxFat: settings?.maxFat ?? Decimal(0),
+            maxProtein: settings?.maxProtein ?? Decimal(0)
+        ) {
+            await logError(rejection, payload: payload)
+            return
+        }
 
-        if let carbs = carbsDecimal, carbs > maxCarbs {
-            await logError(
-                "Command rejected: carbs amount (\(carbs)g) exceeds the maximum allowed (\(maxCarbs)g).",
-                payload: payload
-            )
-            return
-        }
-        if let fat = fatDecimal, fat > maxFat {
-            await logError("Command rejected: fat amount (\(fat)g) exceeds the maximum allowed (\(maxFat)g).", payload: payload)
-            return
-        }
-        if let protein = proteinDecimal, protein > maxProtein {
-            await logError(
-                "Command rejected: protein amount (\(protein)g) exceeds the maximum allowed (\(maxProtein)g).",
-                payload: payload
-            )
-            return
-        }
+        let carbsDecimal = payload.carbs.map { Decimal($0) }
+        let fatDecimal = payload.fat.map { Decimal($0) }
+        let proteinDecimal = payload.protein.map { Decimal($0) }
 
         if let bolusAmount = payload.bolusAmount, let rejection = bolusLimitRejection(bolusAmount: bolusAmount) {
             await logError(rejection, payload: payload)
