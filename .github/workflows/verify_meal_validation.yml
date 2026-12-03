@@ -10,17 +10,49 @@ jobs:
     name: iPhone tests
     runs-on: macos-26
     timeout-minutes: 180
-    env:
-      IPHONE_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.2"
     steps:
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+      - name: Select newest Xcode (27 preferred, as on Trio CI)
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$XCODE" ] && XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          echo "::notice title=Xcode::$(xcodebuild -version | head -1)"
 
       - name: Checkout code
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
           submodules: recursive
+
+      - name: Annotate a dev test expression Xcode 26 cannot type-check (only if still needed)
+        run: |
+          python3 - <<'PY2'
+          p = "TrioTests/TherapyProfileTests/TherapyProfileManagerTests.swift"
+          s = open(p).read()
+          old = "        let fullDay = (0 ..< 48).map { ($0 * 1800, (Double($0 + 1) * 5).rounded() / 100) }
+"
+          new = ("        let fullDay: [(Int, Double)] = (0 ..< 48).map { index -> (Int, Double) in
+"
+                 "            (index * 1800, (Double(index + 1) * 5).rounded() / 100)
+"
+                 "        }
+")
+          if old in s:
+              open(p, "w").write(s.replace(old, new))
+              print("::notice title=Type annotation::applied")
+          else:
+              print("::notice title=Type annotation::not needed")
+          PY2
+
+      - name: Pick simulator
+        run: |
+          xcrun simctl list devices available -j > devices.json
+          IPHONE_ID=$(python3 -c 'import json
+          d = json.load(open("devices.json"))["devices"]
+          runtimes = sorted((rt for rt in d if "iOS" in rt), key=lambda rt: [int(x) for x in rt.rsplit("-", 2)[-2:] if x.isdigit()])
+          print(next(dev["udid"] for rt in reversed(runtimes) for dev in d[rt] if "iPhone" in dev["name"]))')
+          echo "IPHONE_ID=$IPHONE_ID" >> "$GITHUB_ENV"
 
       - name: Resolve Swift packages
         run: |
@@ -32,7 +64,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          xcodebuild test -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "$IPHONE_DESTINATION" \
+          xcodebuild test -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "platform=iOS Simulator,id=$IPHONE_ID" \
             -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation -skipMacroValidation \
             -parallel-testing-enabled NO -resultBundlePath iPhoneResults.xcresult \
             COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual \
