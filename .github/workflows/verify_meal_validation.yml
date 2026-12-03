@@ -1,0 +1,68 @@
+name: Verify remote meal validation (temporary)
+
+on:
+  push:
+    branches:
+      - 'ci/verify-meal-validation'
+
+jobs:
+  test:
+    name: iPhone tests
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      IPHONE_DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=26.2"
+    steps:
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies -workspace Trio.xcworkspace -scheme "Trio Tests" \
+            -onlyUsePackageVersionsFromResolvedFile
+
+      - name: Run iPhone tests
+        id: iphone_tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "$IPHONE_DESTINATION" \
+            -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation -skipMacroValidation \
+            -parallel-testing-enabled NO -resultBundlePath iPhoneResults.xcresult \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" 2>&1 | tee iphone-test.log
+
+      - name: Report results
+        if: always()
+        run: |
+          join() { awk 'BEGIN{ORS="%0A"}1'; }
+          cat > list_cases.py <<'PY'
+          import json, sys
+          suite_filter = set(sys.argv[1:])
+          def walk(node, suite):
+              kind = node.get("nodeType")
+              name = node.get("name", "")
+              if kind == "Test Suite":
+                  suite = name
+              if kind == "Test Case" and (not suite_filter or suite in suite_filter):
+                  print(node.get("result"), "-", name)
+              for child in node.get("children", []):
+                  walk(child, suite)
+          for node in json.load(sys.stdin).get("testNodes", []):
+              walk(node, None)
+          PY
+          summary=$(xcrun xcresulttool get test-results summary --path iPhoneResults.xcresult --compact 2>/dev/null \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin); print({k: d.get(k) for k in ("result","totalTestCount","passedTests","failedTests","skippedTests")})')
+          echo "::notice title=iPhone summary::$summary"
+          meal=$(xcrun xcresulttool get test-results tests --path iPhoneResults.xcresult --compact \
+            | python3 list_cases.py "Remote Meal Mutation Payload Tests" "Remote Treatment Guard Orchestration Tests")
+          echo "::notice title=Remote meal tests::$(echo "$meal" | join)"
+          echo "::notice title=Step outcome::iPhone tests: ${{ steps.iphone_tests.outcome }}"
+          failures=$(grep -E ': error: |✘|failed after|Expectation failed' iphone-test.log | head -n 20)
+          if [ -n "$failures" ]; then echo "::error title=Failures::$(echo "$failures" | join)"; fi
