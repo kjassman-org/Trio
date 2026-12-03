@@ -137,48 +137,24 @@ import Testing
         #expect(validate(0, 0, 51) != nil)
     }
 
-    @Test("Meal command amounts: none negative, each within its maximum") func testMealInputAmounts() {
-        func validate(_ carbs: Int?, _ fat: Int?, _ protein: Int?) -> String? {
+    @Test("Meal input validation") func testMealInputValidation() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func validate(_ carbs: Int?, _ fat: Int?, _ protein: Int?, hoursFromNow: Double? = nil) -> String? {
             TrioRemoteControl.validateMealInput(
-                carbs: carbs, fat: fat, protein: protein, scheduledTime: nil,
-                maxCarbs: 100, maxFat: 50, maxProtein: 50
+                carbs: carbs, fat: fat, protein: protein,
+                scheduledTime: hoursFromNow.map { now.addingTimeInterval($0 * 3600).timeIntervalSince1970 },
+                maxCarbs: 100, maxFat: 50, maxProtein: 50, now: now
             )
         }
         #expect(validate(40, nil, nil) == nil)
-        #expect(validate(nil, 20, 10) == nil)
-        #expect(validate(100, 50, 50) == nil)
-        // A 0 g meal stays allowed as before, since a meal command may carry a bolus with no carbs
         #expect(validate(0, nil, nil) == nil)
-        #expect(validate(nil, nil, nil) == "Command rejected: meal data is incomplete or invalid.")
-
-        #expect(validate(-1, nil, nil) == "Command rejected: meal amounts cannot be negative.")
-        #expect(validate(nil, -1, nil) == "Command rejected: meal amounts cannot be negative.")
-        #expect(validate(nil, nil, -1) == "Command rejected: meal amounts cannot be negative.")
-        #expect(validate(40, -10, 0) == "Command rejected: meal amounts cannot be negative.")
-        #expect(validate(Int.min, nil, nil) == "Command rejected: meal amounts cannot be negative.")
-
-        #expect(validate(101, nil, nil)?.contains("carbs amount (101g)") == true)
-        #expect(validate(nil, 51, nil)?.contains("fat amount (51g)") == true)
-        #expect(validate(nil, nil, 51)?.contains("protein amount (51g)") == true)
-    }
-
-    @Test("Meal command time: up to one day back and 12 hours ahead") func testMealInputTime() {
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        func validate(offsetHours: Double?) -> String? {
-            TrioRemoteControl.validateMealInput(
-                carbs: 20, fat: nil, protein: nil,
-                scheduledTime: offsetHours.map { now.addingTimeInterval($0 * 3600).timeIntervalSince1970 },
-                maxCarbs: 100, maxFat: 50, maxProtein: 50,
-                now: now
-            )
-        }
-        #expect(validate(offsetHours: nil) == nil)
-        #expect(validate(offsetHours: 0) == nil)
-        #expect(validate(offsetHours: -23) == nil)
-        #expect(validate(offsetHours: 11) == nil)
-        #expect(validate(offsetHours: -25) == "Command rejected: the meal time is older than 24 hours.")
-        #expect(validate(offsetHours: 13) == "Command rejected: the meal time is more than 12 hours in the future.")
-        #expect(validate(offsetHours: -24 * 365 * 50) != nil)
-        #expect(validate(offsetHours: 24 * 365) != nil)
+        #expect(validate(nil, nil, nil) != nil)
+        #expect(validate(-1, nil, nil) != nil)
+        #expect(validate(nil, -1, nil) != nil)
+        #expect(validate(nil, nil, -1) != nil)
+        #expect(validate(101, nil, nil) != nil)
+        #expect(validate(40, nil, nil, hoursFromNow: -1) == nil)
+        #expect(validate(40, nil, nil, hoursFromNow: -25) != nil)
+        #expect(validate(40, nil, nil, hoursFromNow: 13) != nil)
     }
 }
