@@ -30,14 +30,10 @@ jobs:
           python3 - <<'PY2'
           p = "TrioTests/TherapyProfileTests/TherapyProfileManagerTests.swift"
           s = open(p).read()
-          old = "        let fullDay = (0 ..< 48).map { ($0 * 1800, (Double($0 + 1) * 5).rounded() / 100) }
-"
-          new = ("        let fullDay: [(Int, Double)] = (0 ..< 48).map { index -> (Int, Double) in
-"
-                 "            (index * 1800, (Double(index + 1) * 5).rounded() / 100)
-"
-                 "        }
-")
+          old = "        let fullDay = (0 ..< 48).map { ($0 * 1800, (Double($0 + 1) * 5).rounded() / 100) }\n"
+          new = ("        let fullDay: [(Int, Double)] = (0 ..< 48).map { index -> (Int, Double) in\n"
+                 "            (index * 1800, (Double(index + 1) * 5).rounded() / 100)\n"
+                 "        }\n")
           if old in s:
               open(p, "w").write(s.replace(old, new))
               print("::notice title=Type annotation::applied")
