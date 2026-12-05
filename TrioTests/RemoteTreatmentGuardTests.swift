@@ -1001,9 +1001,10 @@ private final class RemoteControlTestAssembly: Assembly {
         remoteControl.treatmentGuardStoreContext = { stack.newTaskContext() }
     }
 
-    private func mealPayload(sentAt date: Date) throws -> CommandPayload {
-        try JSONDecoder().decode(CommandPayload.self, from: Data("""
-        {"user":"c","command_type":"meal","timestamp":\(date.timeIntervalSince1970),"carbs":20,"bolus_amount":1}
+    private func mealPayload(sentAt date: Date, carbs: Int = 20, scheduledTime: Date? = nil) throws -> CommandPayload {
+        let scheduled = scheduledTime.map { ",\"scheduled_time\":\($0.timeIntervalSince1970)" } ?? ""
+        return try JSONDecoder().decode(CommandPayload.self, from: Data("""
+        {"user":"c","command_type":"meal","timestamp":\(date.timeIntervalSince1970),"carbs":\(carbs),"bolus_amount":1\(scheduled)}
         """.utf8))
     }
 
@@ -1032,6 +1033,24 @@ private final class RemoteControlTestAssembly: Assembly {
 
         #expect(try await carbEntryCount() == 1)
         #expect(remoteControl.pendingRemoteBolus == nil)
+    }
+
+    @Test("A meal with negative carbs stores nothing") func testMealNegativeCarbsRejected() async throws {
+        let now = Date()
+
+        try await remoteControl.handleMealCommand(mealPayload(sentAt: now.addingTimeInterval(-60), carbs: -50))
+
+        #expect(try await carbEntryCount() == 0)
+    }
+
+    @Test("A meal timed more than 12 hours ahead stores nothing") func testMealTooFarAheadRejected() async throws {
+        let now = Date()
+
+        try await remoteControl.handleMealCommand(
+            mealPayload(sentAt: now.addingTimeInterval(-60), scheduledTime: now.addingTimeInterval(13 * 3600))
+        )
+
+        #expect(try await carbEntryCount() == 0)
     }
 
     @Test("An expired pending bolus is cleared when the guard reads it") func testExpiredPendingCleared() async throws {

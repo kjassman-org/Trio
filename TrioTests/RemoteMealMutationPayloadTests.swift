@@ -136,4 +136,25 @@ import Testing
         #expect(validate(0, 51, 0) != nil)
         #expect(validate(0, 0, 51) != nil)
     }
+
+    @Test("Meal input validation") func testMealInputValidation() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func validate(_ carbs: Int?, _ fat: Int?, _ protein: Int?, hoursFromNow: Double? = nil) -> String? {
+            TrioRemoteControl.validateMealInput(
+                carbs: carbs, fat: fat, protein: protein,
+                scheduledTime: hoursFromNow.map { now.addingTimeInterval($0 * 3600).timeIntervalSince1970 },
+                maxCarbs: 100, maxFat: 50, maxProtein: 50, now: now
+            )
+        }
+        #expect(validate(40, nil, nil) == nil)
+        #expect(validate(0, nil, nil) == nil)
+        #expect(validate(nil, nil, nil) != nil)
+        #expect(validate(-1, nil, nil) != nil)
+        #expect(validate(nil, -1, nil) != nil)
+        #expect(validate(nil, nil, -1) != nil)
+        #expect(validate(101, nil, nil) != nil)
+        #expect(validate(40, nil, nil, hoursFromNow: -1) == nil)
+        #expect(validate(40, nil, nil, hoursFromNow: -25) != nil)
+        #expect(validate(40, nil, nil, hoursFromNow: 13) != nil)
+    }
 }
