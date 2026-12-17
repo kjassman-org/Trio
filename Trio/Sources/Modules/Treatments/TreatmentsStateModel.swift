@@ -63,7 +63,10 @@ extension Treatments {
         var iobInsulinReduction: Decimal = 0
         var wholeCalc: Decimal = 0
         var factoredInsulin: Decimal = 0
-        var insulinCalculated: Decimal = 0
+        var insulinCalculated: Decimal = 0 {
+            didSet { autoFillBolusIfNeeded() }
+        }
+
         var dosingMode: DosingMode = .open
 
         /// What oref says is still needed on top of scheduled basal, discounted by the user's
@@ -92,6 +95,52 @@ extension Treatments {
         var mealTimeReminderEnabled: Bool = false
         var useSuperBolus: Bool = false
         var superBolusInsulin: Decimal = 0
+
+        /// Simplified calculator style is selected; shows the Correction option.
+        var useSimplifiedCalculator: Bool = false
+        var addCorrection: Bool = false
+
+        /// Simplified calculator: the bolus field follows the recommendation once a meal is
+        /// entered, until the user types their own amount. A bolus can still be entered
+        /// without any carbs.
+        @ObservationIgnored var bolusEditedByUser = false
+        @ObservationIgnored private var lastAutoFilledAmount: Decimal?
+
+        private var hasMealEntered: Bool {
+            carbs > 0 || (useFPUconversion && (fat > 0 || protein > 0))
+        }
+
+        /// Keeps the bolus field in step with the recommendation (Simplified calculator only).
+        /// Never overwrites an amount the user typed; clears an auto-filled amount when the meal is removed.
+        func autoFillBolusIfNeeded() {
+            guard useSimplifiedCalculator, !bolusEditedByUser else { return }
+            let newAmount: Decimal
+            if hasMealEntered {
+                newAmount = insulinCalculated
+            } else if lastAutoFilledAmount != nil {
+                newAmount = 0
+            } else {
+                return
+            }
+            guard amount != newAmount else { return }
+            lastAutoFilledAmount = newAmount
+            amount = newAmount
+        }
+
+        /// Called when the bolus field changes; a value the app did not fill is the user's own.
+        func bolusAmountChanged() {
+            guard useSimplifiedCalculator else { return }
+            if amount != lastAutoFilledAmount {
+                bolusEditedByUser = true
+            }
+        }
+
+        /// The recommendation button: copy it in and let the field follow the recommendation again.
+        func useRecommendedBolus() {
+            bolusEditedByUser = false
+            lastAutoFilledAmount = insulinCalculated
+            amount = insulinCalculated
+        }
 
         var mealTimeReminderMinutes: Decimal = 0
 
@@ -372,6 +421,7 @@ extension Treatments {
             mealTimeReminderPresets = TrioSettings.normalizedMealTimeReminderPresets(settings.settings.mealTimeReminderPresets)
             displayPresets = settings.settings.displayPresets
             confirmBolus = settings.settings.confirmBolus
+            useSimplifiedCalculator = settings.settings.bolusCalculatorStyle == .simplified
             forecastDisplayType = settings.settings.forecastDisplayType
             lowGlucose = settingsManager.settings.low
             highGlucose = settingsManager.settings.high
@@ -480,7 +530,8 @@ extension Treatments {
                 lastLoopDate: apsManager.lastLoopDate,
                 minPredBG: localMinPredBG,
                 simulatedCOB: simulatedCOB,
-                isBackdated: isBackdated
+                isBackdated: isBackdated,
+                options: BolusCalculationOptions(fat: fat, protein: protein, addCorrection: addCorrection)
             )
 
             // A superseded run must not overwrite the breakdown a newer run published.

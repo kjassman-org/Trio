@@ -15,6 +15,22 @@ enum BolusShortcutLimit: String, JSON, CaseIterable, Identifiable {
     }
 }
 
+/// Which bolus calculator recommends meal boluses. More styles can be added here.
+enum BolusCalculatorStyle: String, JSON, CaseIterable, Identifiable {
+    var id: String { rawValue }
+    case standard
+    case simplified
+
+    var displayName: String {
+        switch self {
+        case .standard:
+            return String(localized: "Standard")
+        case .simplified:
+            return String(localized: "Simplified")
+        }
+    }
+}
+
 struct TrioSettings: JSON, Equatable, Encodable {
     /// Maximum number of meal-time reminder preset buttons offered in the bolus calculator.
     static let mealTimeReminderPresetLimit = 3
@@ -85,6 +101,8 @@ struct TrioSettings: JSON, Equatable, Encodable {
     var mealTimeReminderPresets: [Decimal] = [15, 30]
     var displayPresets: Bool = true
     var confirmBolus: Bool = false
+    /// Bolus calculator style; Standard by default.
+    var bolusCalculatorStyle: BolusCalculatorStyle = .standard
     var enableQuickPickTreatments: Bool = false
     var useLiveActivity: Bool = false
     var lockScreenView: LockScreenView = .simple
@@ -387,6 +405,10 @@ extension TrioSettings: Decodable {
 
         if let confirmBolus = try? container.decode(Bool.self, forKey: .confirmBolus) {
             settings.confirmBolus = confirmBolus
+        }
+
+        if let bolusCalculatorStyle = try? container.decode(BolusCalculatorStyle.self, forKey: .bolusCalculatorStyle) {
+            settings.bolusCalculatorStyle = bolusCalculatorStyle
         }
 
         if let enableQuickPickTreatments = try? container.decode(Bool.self, forKey: .enableQuickPickTreatments) {

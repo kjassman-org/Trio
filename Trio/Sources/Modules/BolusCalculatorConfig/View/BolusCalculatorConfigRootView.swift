@@ -71,6 +71,56 @@ extension BolusCalculatorConfig {
                     headerText: String(localized: "Calculator Configuration")
                 )
 
+                Section {
+                    VStack {
+                        Picker(String(localized: "Calculator Style"), selection: $state.bolusCalculatorStyle) {
+                            ForEach(BolusCalculatorStyle.allCases) { style in
+                                Text(style.displayName).tag(style)
+                            }
+                        }
+                        .padding(.top)
+
+                        SettingHintRow(
+                            miniHint: String(localized: "Choose how meal boluses are recommended."),
+                            shouldDisplayHint: $shouldDisplayHint,
+                            selectedVerboseHint: Binding(
+                                get: { selectedVerboseHint },
+                                set: {
+                                    selectedVerboseHint = $0.map { AnyView($0) }
+                                    hintLabel = String(localized: "Calculator Style")
+                                }
+                            ),
+                            verboseHint: VStack(alignment: .leading, spacing: 10) {
+                                Text("Default: Standard").bold()
+                                Text(
+                                    "Standard: recommends insulin for the carbs you enter plus carbs on board (COB), adds or subtracts for current glucose and the 15-minute glucose trend, and subtracts insulin on board (IOB)."
+                                )
+                                Text("Simplified").bold()
+                                Text(
+                                    "Recommends insulin for the new carbs you enter, divided by your carb ratio. It does not bolus for carbs on board (COB) from earlier entries, even when they are not yet covered by insulin. This is useful for large meals that digest slowly, where the Standard calculator can recommend more insulin for carbs that are still being absorbed."
+                                )
+                                Text(
+                                    "It does not subtract for a falling glucose trend or for insulin on board, so it allows a full meal bolus even when glucose is falling."
+                                )
+                                Text(
+                                    "The main bolus calculator settings still apply: Recommended Bolus Percentage, the Reduced Bolus and Super Bolus options, and Fat and Protein. If Fat and Protein is enabled in Meal Settings, the fat and protein you enter are converted to carb equivalents and included in the bolus at mealtime; the delayed fat/protein carb entries are still logged, so the loop may add more insulin when they come due."
+                                )
+                                Text(
+                                    "Once you enter carbs (or fat and protein, if enabled), the Bolus field is filled in with the recommendation and follows it as you change the meal. You can edit the amount; once you do, it is no longer changed for you. Tap the recommendation to use it again. You can also enter a bolus without logging any carbs."
+                                )
+                                Text(
+                                    "A \"Correction\" option appears in the bolus calculator. Select it to add a correction when glucose is above target by more than insulin on board already covers: (glucose − target) ÷ ISF − IOB. If IOB already covers it, or glucose is at or below target, nothing is added. It never subtracts from the meal dose."
+                                )
+                                Text(
+                                    "The safety limits still apply: no recommendation when glucose or forecasted glucose is very low or the loop is stale, and never more than Max Bolus or Max IOB allows. Because insulin on board is not subtracted, back-to-back meal boluses add up."
+                                )
+                            },
+                            label: String(localized: "Calculator Style")
+                        )
+                    }
+                }
+                .settingsSearchTarget(label: String(localized: "Calculator Style"))
+
                 SettingInputSection(
                     decimalValue: $state.fattyMealFactor,
                     booleanValue: $state.fattyMeals,

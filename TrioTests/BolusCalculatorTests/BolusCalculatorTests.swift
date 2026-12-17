@@ -136,6 +136,108 @@ import Testing
         #expect(result.wholeCobInsulin == wholeCobInsulin, "Insulin for total carbs should be \(wholeCobInsulin)U")
     }
 
+    // MARK: - Simplified calculator
+
+    /// Target 100, ISF 40, CR 10 g/U, 30 g COB; 60 g carbs → 6 U unless a case says otherwise.
+    private func simplifiedInput(_ c: SimplifiedCase, simplified: Bool = true) -> CalculationInput {
+        CalculationInput(
+            carbs: c.carbs,
+            currentBG: c.currentBG,
+            deltaBG: c.deltaBG,
+            target: 100,
+            isf: 40,
+            carbRatio: 10,
+            iob: c.iob,
+            cob: 30,
+            useFattyMealCorrectionFactor: c.reduced,
+            fattyMealFactor: 0.5,
+            useSuperBolus: false,
+            sweetMealFactor: 1,
+            basal: 1,
+            fraction: c.fraction,
+            maxBolus: c.maxBolus,
+            maxIOB: c.maxIOB,
+            maxCOB: 120,
+            minPredBG: c.minPredBG,
+            lastLoopDate: Date().addingTimeInterval(-c.loopAgeMinutes * 60),
+            simplified: simplified,
+            addCorrection: c.correction,
+            fpuCarbs: c.fpuCarbs
+        )
+    }
+
+    @Test("Simplified calculator", arguments: simplifiedCases)
+    func testSimplifiedCalculator(_ c: SimplifiedCase) async throws {
+        let result = await calculator.calculateInsulin(input: simplifiedInput(c))
+        #expect(result.insulinCalculated == apsManager.roundBolus(amount: c.expected))
+        #expect(result.iobInsulinReduction == 0)
+        #expect(result.fifteenMinutesInsulin == 0)
+    }
+
+    @Test("Calculator Style is Standard by default") func testStandardIsDefault() async throws {
+        #expect(TrioSettings().bolusCalculatorStyle == .standard)
+
+        // Same input through the Standard calculator: COB counted and IOB subtracted
+        let standardInput = simplifiedInput(SimplifiedCase("Standard calculator", expected: 0), simplified: false)
+        let standard = await calculator.calculateInsulin(input: standardInput)
+        #expect(standard.wholeCob == 90)
+        #expect(standard.iobInsulinReduction == -2)
+    }
+
+    @Test("Settings select the calculator and gate fat/protein") func testSimplifiedSettings() async throws {
+        let originalStyle = settingsManager.settings.bolusCalculatorStyle
+        let originalFPU = settingsManager.settings.useFPUconversion
+        defer {
+            settingsManager.settings.bolusCalculatorStyle = originalStyle
+            settingsManager.settings.useFPUconversion = originalFPU
+        }
+
+        // Backdated entries count their carbs through the simulated COB (25 g) only
+        func backdated(_ options: BolusCalculationOptions = BolusCalculationOptions()) async -> CalculationResult {
+            await calculator.handleBolusCalculation(
+                carbs: 40,
+                useFattyMealCorrection: false,
+                useSuperBolus: false,
+                lastLoopDate: Date(),
+                minPredBG: 100,
+                simulatedCOB: 25,
+                isBackdated: true,
+                options: options
+            )
+        }
+        func meal() async -> CalculationResult {
+            await calculator.handleBolusCalculation(
+                carbs: 30,
+                useFattyMealCorrection: false,
+                useSuperBolus: false,
+                lastLoopDate: Date(),
+                minPredBG: 100,
+                simulatedCOB: nil,
+                isBackdated: false,
+                options: BolusCalculationOptions(fat: 40, protein: 40)
+            )
+        }
+
+        settingsManager.settings.bolusCalculatorStyle = .standard
+        #expect(await backdated().wholeCob == 25)
+
+        settingsManager.settings.bolusCalculatorStyle = .simplified
+        #expect(await backdated().wholeCob == 0) // COB is not bolused
+        #expect(await backdated(BolusCalculationOptions(forceStandardCalculator: true)).wholeCob == 25)
+
+        settingsManager.settings.useFPUconversion = false
+        #expect(await meal().wholeCob == 30)
+        settingsManager.settings.useFPUconversion = true
+        #expect(await meal().wholeCob > 30)
+    }
+
+    @Test("Fat/protein carb equivalents match FPU logging") func testFPUConversion() {
+        // (20 × 9 + 20 × 4) kcal ÷ 10 × 0.5 = 13 g; nothing below 10 g; at most 99 g
+        #expect(FPUConversion.loggedCarbEquivalents(fat: 20, protein: 20, adjustment: 0.5) == 13)
+        #expect(FPUConversion.loggedCarbEquivalents(fat: 5, protein: 5, adjustment: 0.5) == 0)
+        #expect(FPUConversion.loggedCarbEquivalents(fat: 200, protein: 200, adjustment: 1) == 99)
+    }
+
     @Test("Calculate insulin for reduced bolus") func testFattyMealCalculation() async throws {
         // STEP 1: Setup test scenario
         // We need to provide a CalculationInput struct
@@ -935,3 +1037,72 @@ extension BolusCalculatorTests {
             )
     }
 }
+
+struct SimplifiedCase: Sendable, CustomTestStringConvertible {
+    let testDescription: String
+    let expected: Decimal
+    let carbs: Decimal
+    let currentBG: Decimal
+    let deltaBG: Decimal
+    let iob: Decimal
+    let fraction: Decimal
+    let reduced: Bool
+    let correction: Bool
+    let fpuCarbs: Decimal
+    let maxBolus: Decimal
+    let maxIOB: Decimal
+    let minPredBG: Decimal
+    let loopAgeMinutes: Double
+
+    init(
+        _ description: String,
+        expected: Decimal,
+        carbs: Decimal = 60,
+        currentBG: Decimal = 180,
+        deltaBG: Decimal = 10,
+        iob: Decimal = 2,
+        fraction: Decimal = 1,
+        reduced: Bool = false,
+        correction: Bool = false,
+        fpuCarbs: Decimal = 0,
+        maxBolus: Decimal = 10,
+        maxIOB: Decimal = 15,
+        minPredBG: Decimal = 80,
+        loopAgeMinutes: Double = 0
+    ) {
+        testDescription = description
+        self.expected = expected
+        self.carbs = carbs
+        self.currentBG = currentBG
+        self.deltaBG = deltaBG
+        self.iob = iob
+        self.fraction = fraction
+        self.reduced = reduced
+        self.correction = correction
+        self.fpuCarbs = fpuCarbs
+        self.maxBolus = maxBolus
+        self.maxIOB = maxIOB
+        self.minPredBG = minPredBG
+        self.loopAgeMinutes = loopAgeMinutes
+    }
+}
+
+let simplifiedCases: [SimplifiedCase] = [
+    SimplifiedCase("new carbs only: COB, glucose, trend and IOB ignored", expected: 6),
+    SimplifiedCase("no new carbs, no bolus for COB", expected: 0, carbs: 0),
+    SimplifiedCase("full meal bolus while falling", expected: 6, currentBG: 110, deltaBG: -20, iob: 1),
+    SimplifiedCase("Recommended Bolus Percentage 80%", expected: 4.8, fraction: 0.8),
+    SimplifiedCase("80% and Reduced Bolus 50%", expected: 2.4, fraction: 0.8, reduced: true),
+    SimplifiedCase("fat/protein carb equivalents dosed now", expected: 8, fpuCarbs: 20),
+    SimplifiedCase("correction beyond IOB: 2 U needed - 0.5 U IOB", expected: 7.5, iob: 0.5, correction: true),
+    SimplifiedCase("correction: IOB already covers it", expected: 6, iob: 3, correction: true),
+    SimplifiedCase("correction: below target adds nothing", expected: 6, currentBG: 80, iob: 0, correction: true),
+    SimplifiedCase("correction: negative IOB treated as 0", expected: 8, iob: -1, correction: true),
+    SimplifiedCase("correction off unless selected", expected: 6, currentBG: 250, iob: 0),
+    SimplifiedCase("capped by Max Bolus", expected: 5, carbs: 200, maxBolus: 5),
+    SimplifiedCase("capped by Max IOB", expected: 3, iob: 4, maxIOB: 7),
+    SimplifiedCase("at Max IOB", expected: 0, iob: 8, maxIOB: 7),
+    SimplifiedCase("glucose below 54", expected: 0, currentBG: 50),
+    SimplifiedCase("forecast below 54", expected: 0, minPredBG: 50),
+    SimplifiedCase("stale loop", expected: 0, loopAgeMinutes: 20)
+]

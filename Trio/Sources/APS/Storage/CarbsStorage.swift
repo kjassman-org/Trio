@@ -190,16 +190,12 @@ final class BaseCarbsStorage: CarbsStorage, Injectable {
             .clamp(to: providerSettings.minuteInterval)
 
         // Constraints
-        let maxTotalGrams = 99
         let maxEntries = 3
         let maxPerEntry = 33
-        let minPerEntry = 10
+        let minPerEntry = FPUConversion.minTotalGrams
         let spacing = TimeInterval(spreadInterval * 60)
 
-        // kcal -> carb equivalents (kcal/10 * adjustment), rounded down to whole grams
-        let kcal = protein * 4 + fat * 9
-        let rawEquivalents = Int((kcal / 10) * adjustment)
-        let totalGrams = min(maxTotalGrams, max(0, rawEquivalents))
+        let totalGrams = FPUConversion.rawCarbEquivalents(fat: fat, protein: protein, adjustment: adjustment)
 
         guard totalGrams >= minPerEntry else {
             return ([], Decimal(totalGrams))
@@ -777,5 +773,24 @@ final class BaseCarbsStorage: CarbsStorage, Injectable {
                 )
             }
         }
+    }
+}
+
+/// Fat/protein → carb-equivalent conversion shared by FPU logging and the Simplified bolus calculator.
+enum FPUConversion {
+    static let maxTotalGrams = 99
+    static let minTotalGrams = 10
+
+    /// kcal → carb equivalents (kcal ÷ 10 × adjustment), rounded down to whole grams, capped at 99 g.
+    static func rawCarbEquivalents(fat: Decimal, protein: Decimal, adjustment: Decimal) -> Int {
+        let kcal = protein * 4 + fat * 9
+        let rawEquivalents = Int((kcal / 10) * adjustment)
+        return min(maxTotalGrams, max(0, rawEquivalents))
+    }
+
+    /// The grams that FPU logging actually schedules as future carb entries (0 below 10 g).
+    static func loggedCarbEquivalents(fat: Decimal, protein: Decimal, adjustment: Decimal) -> Int {
+        let total = rawCarbEquivalents(fat: fat, protein: protein, adjustment: adjustment)
+        return total >= minTotalGrams ? total : 0
     }
 }

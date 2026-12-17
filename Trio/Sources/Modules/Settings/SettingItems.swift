@@ -223,6 +223,7 @@ enum SettingItems {
             searchContents: [
                 "Display Meal Presets",
                 "Recommended Bolus Percentage",
+                "Calculator Style",
                 "Enable Reduced Bolus Factor",
                 "Reduced Bolus Factor",
                 "Enable Super Bolus",

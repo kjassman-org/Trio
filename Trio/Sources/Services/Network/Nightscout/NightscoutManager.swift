@@ -665,7 +665,8 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 lastLoopDate: apsManager.lastLoopDate,
                 minPredBG: minPredBG,
                 simulatedCOB: simulatedCOB,
-                isBackdated: false
+                isBackdated: false,
+                options: BolusCalculationOptions(forceStandardCalculator: true) // correction readout, not a meal bolus
             )
 
             recommendedBolus = apsManager.roundBolus(amount: result.insulinCalculated)
