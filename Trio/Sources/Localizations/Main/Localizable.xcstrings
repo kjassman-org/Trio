@@ -31238,6 +31238,9 @@
         }
       }
     },
+    "A \"Correction\" option appears in the bolus calculator. Select it to add a correction when glucose is above target by more than insulin on board already covers: (glucose − target) ÷ ISF − IOB. If IOB already covers it, or glucose is at or below target, nothing is added. It never subtracts from the meal dose." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
+    },
     "A bolus command of %@ U of insulin was sent." : {
       "localizations" : {
         "bg" : {
@@ -78661,6 +78664,9 @@
         }
       }
     },
+    "Calculator Style" : {
+      "comment" : "Bolus calculator setting: which calculator recommends meal boluses"
+    },
     "Calendar" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -90375,6 +90381,9 @@
           }
         }
       }
+    },
+    "Choose how meal boluses are recommended." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
     },
     "Choose if you only want to use a datafield and no supported watchface!" : {
       "localizations" : {
@@ -102203,6 +102212,9 @@
           }
         }
       }
+    },
+    "Correction" : {
+      "comment" : "Bolus calculator option (Simplified style): add a correction beyond IOB"
     },
     "Could not access documents directory" : {
       "localizations" : {
@@ -116398,6 +116410,9 @@
           }
         }
       }
+    },
+    "Default: Standard" : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
     },
     "Defaults to 0.2 (20%). Maximum positive percentual change of BG level to use SMB, above that will disable SMB. Hardcoded cap of 40%. For UAM fully-closed-loop 30% is advisable. Observe in log and popup (maxDelta 27 > 20% of BG 100 - disabling SMB!)." : {
       "comment" : "Max Delta-BG Threshold SMB",
@@ -202731,6 +202746,9 @@
         }
       }
     },
+    "It does not subtract for a falling glucose trend or for insulin on board, so it allows a full meal bolus even when glucose is falling." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
+    },
     "It is not recommended to set Autosens Max above 150% to maintain safe insulin dosing." : {
       "localizations" : {
         "bg" : {
@@ -255883,6 +255901,9 @@
         }
       }
     },
+    "Once you enter carbs (or fat and protein, if enabled), the Bolus field is filled in with the recommendation and follows it as you change the meal. You can edit the amount; once you do, it is no longer changed for you. Tap the recommendation to use it again. You can also enter a bolus without logging any carbs." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
+    },
     "One last thing, before you begin..." : {
       "localizations" : {
         "bg" : {
@@ -286404,6 +286425,9 @@
         }
       }
     },
+    "Recommends insulin for the new carbs you enter, divided by your carb ratio. It does not bolus for carbs on board (COB) from earlier entries, even when they are not yet covered by insulin. This is useful for large meals that digest slowly, where the Standard calculator can recommend more insulin for carbs that are still being absorbed." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
+    },
     "Red = Below Range" : {
       "localizations" : {
         "bg" : {
@@ -316142,6 +316166,9 @@
         }
       }
     },
+    "Simplified" : {
+      "comment" : "Bolus calculator style: doses new carbs only"
+    },
     "Simulator" : {
       "comment" : "Device picker section for simulated devices",
       "localizations" : {
@@ -324415,6 +324442,9 @@
         }
       }
     },
+    "Standard" : {
+      "comment" : "Bolus calculator style: the existing calculator"
+    },
     "Standard (%@)" : {
       "comment" : "Standard lower threshold for TIR and TITR statistics",
       "localizations" : {
@@ -324688,6 +324718,9 @@
           }
         }
       }
+    },
+    "Standard: recommends insulin for the carbs you enter plus carbs on board (COB), adds or subtracts for current glucose and the 15-minute glucose trend, and subtracts insulin on board (IOB)." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
     },
     "start" : {
       "localizations" : {
@@ -344518,6 +344551,9 @@
         }
       }
     },
+    "The main bolus calculator settings still apply: Recommended Bolus Percentage, the Reduced Bolus and Super Bolus options, and Fat and Protein. If Fat and Protein is enabled in Meal Settings, the fat and protein you enter are converted to carb equivalents and included in the bolus at mealtime; the delayed fat/protein carb entries are still logged, so the loop may add more insulin when they come due." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
+    },
     "The main chart in Trio is made up of various elements and shapes. Find their meanings below." : {
       "localizations" : {
         "bg" : {
@@ -347782,6 +347818,9 @@
           }
         }
       }
+    },
+    "The safety limits still apply: no recommendation when glucose or forecasted glucose is very low or the loop is stale, and never more than Max Bolus or Max IOB allows. Because insulin on board is not subtracted, back-to-back meal boluses add up." : {
+      "comment" : "Bolus calculator settings: Calculator Style help text"
     },
     "The scheduled switch to %@ did not happen: %@" : {
       "localizations" : {

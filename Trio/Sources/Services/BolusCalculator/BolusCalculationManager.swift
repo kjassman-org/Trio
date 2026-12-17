@@ -11,8 +11,46 @@ protocol BolusCalculationManager {
         lastLoopDate: Date,
         minPredBG: Decimal?,
         simulatedCOB: Int16?,
-        isBackdated: Bool
+        isBackdated: Bool,
+        options: BolusCalculationOptions
     ) async -> CalculationResult
+}
+
+extension BolusCalculationManager {
+    /// Calculation with default options: the Calculator Style setting decides the calculator.
+    func handleBolusCalculation(
+        carbs: Decimal,
+        useFattyMealCorrection: Bool,
+        useSuperBolus: Bool,
+        lastLoopDate: Date,
+        minPredBG: Decimal?,
+        simulatedCOB: Int16?,
+        isBackdated: Bool
+    ) async -> CalculationResult {
+        await handleBolusCalculation(
+            carbs: carbs,
+            useFattyMealCorrection: useFattyMealCorrection,
+            useSuperBolus: useSuperBolus,
+            lastLoopDate: lastLoopDate,
+            minPredBG: minPredBG,
+            simulatedCOB: simulatedCOB,
+            isBackdated: isBackdated,
+            options: BolusCalculationOptions()
+        )
+    }
+}
+
+/// Extra inputs for a bolus calculation, used by the Simplified calculator.
+/// The defaults leave the calculation exactly as before.
+struct BolusCalculationOptions: Sendable {
+    /// Fat and protein in grams; dosed at mealtime by the Simplified calculator when Fat and Protein is enabled.
+    var fat: Decimal = 0
+    var protein: Decimal = 0
+    /// Simplified calculator: add a correction for glucose above target beyond what IOB covers.
+    var addCorrection: Bool = false
+    /// Use the Standard calculator regardless of the Calculator Style setting
+    /// (for the Nightscout correction readout, which is not a meal bolus).
+    var forceStandardCalculator: Bool = false
 }
 
 final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
@@ -287,7 +325,8 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
         lastLoopDate: Date,
         minPredBG: Decimal?,
         simulatedCOB: Int16?,
-        isBackdated: Bool
+        isBackdated: Bool,
+        options: BolusCalculationOptions
     ) async throws -> CalculationInput {
         do {
             // Get settings
@@ -344,6 +383,21 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
             let effectiveCarbs = isBackdated ? 0 : carbs
             let effectiveCob = isBackdated ? simulatedCOB : bolusVars.cob
 
+            // The Simplified calculator doses fat/protein carb equivalents at mealtime, only when
+            // Fat and Protein is enabled; same conversion as the logged FPU carb entries.
+            let simplified = settingsManager.settings.bolusCalculatorStyle == .simplified && !options.forceStandardCalculator
+            var fpuCarbs: Decimal = 0
+            if simplified, settingsManager.settings.useFPUconversion, !isBackdated {
+                let adjustment = settingsManager.settings.individualAdjustmentFactor
+                    .clamp(to: PickerSettingsProvider.shared.settings.individualAdjustmentFactor)
+                let equivalents = FPUConversion.loggedCarbEquivalents(
+                    fat: options.fat,
+                    protein: options.protein,
+                    adjustment: adjustment
+                )
+                fpuCarbs = Decimal(equivalents)
+            }
+
             return CalculationInput(
                 carbs: effectiveCarbs,
                 currentBG: glucoseVars.currentBG,
@@ -363,7 +417,10 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
                 maxIOB: maxIOB,
                 maxCOB: maxCOB,
                 minPredBG: minPredBG ?? bolusVars.minPredBG,
-                lastLoopDate: lastLoopDate
+                lastLoopDate: lastLoopDate,
+                simplified: simplified,
+                addCorrection: simplified && options.addCorrection,
+                fpuCarbs: fpuCarbs
             )
         } catch {
             // Return default values in case of error
@@ -375,6 +432,10 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
     /// - Parameter input: CalculationInput containing all necessary parameters
     /// - Returns: CalculationResult with detailed breakdown of the calculation
     func calculateInsulin(input: CalculationInput) async -> CalculationResult {
+        if input.simplified {
+            return calculateSimplifiedInsulin(input: input)
+        }
+
         // insulin needed for the current blood glucose
         let targetDifference = input.currentBG - input.target
 
@@ -468,6 +529,78 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
         )
     }
 
+    /// Simplified calculator: recommends the newly entered carbs ÷ carb ratio.
+    /// It does not bolus for carbs on board from earlier entries, and does not adjust for glucose
+    /// trend or subtract IOB, so a full meal bolus is possible even while glucose is falling.
+    /// When Fat and Protein is enabled, the meal's fat/protein carb equivalents are added to the
+    /// carbs and dosed now (the future FPU carb entries are still logged as usual).
+    /// With addCorrection, a correction is added for glucose above target that IOB does not
+    /// already cover: max(0, (BG − target) ÷ ISF − IOB). It only ever adds insulin.
+    /// The main calculator settings apply as in the Standard calculator: Recommended Bolus
+    /// Percentage, Reduced Bolus and Super Bolus; and so do the safety limits
+    /// (low glucose, stale loop, Max Bolus, Max IOB).
+    private func calculateSimplifiedInsulin(input: CalculationInput) -> CalculationResult {
+        let mealCarbs = input.carbs + input.fpuCarbs
+        let carbInsulin = input.carbRatio > 0 ? mealCarbs / input.carbRatio : 0
+
+        // Optional correction: only the part IOB does not already cover, and never negative.
+        // Negative IOB is treated as 0 so it can never enlarge the correction.
+        var correctionInsulin: Decimal = 0
+        if input.addCorrection, input.currentBG > 0, input.isf > 0 {
+            let neededForBG = (input.currentBG - input.target) / input.isf
+            correctionInsulin = max(neededForBG - max(input.iob, 0), 0)
+        }
+
+        let wholeCalc = carbInsulin + correctionInsulin
+
+        // Same adjustments as the Standard calculator: Recommended Bolus Percentage,
+        // then Reduced Bolus Percentage if selected, then Super Bolus if selected.
+        var factoredInsulin = wholeCalc * input.fraction
+        if input.useFattyMealCorrectionFactor {
+            factoredInsulin *= input.fattyMealFactor
+        }
+
+        var superBolusInsulin: Decimal = 0
+        if input.useSuperBolus {
+            superBolusInsulin = input.sweetMealFactor * input.basal
+            factoredInsulin += superBolusInsulin
+        }
+
+        var insulinCalculated: Decimal
+        let isLoopStale = Date().timeIntervalSince(input.lastLoopDate) > 15 * 60
+        if input.currentBG < 54 || input.minPredBG < 54 || isLoopStale {
+            insulinCalculated = 0
+            debug(
+                .bolus,
+                "Simplified recommendation set to 0 U: BG or min predicted BG below 54 mg/dL, or last loop over 15 min ago"
+            )
+        } else {
+            insulinCalculated = max(factoredInsulin, 0)
+            insulinCalculated = min(insulinCalculated, input.maxBolus)
+            insulinCalculated = min(insulinCalculated, input.maxIOB - input.iob)
+            insulinCalculated = max(insulinCalculated, 0)
+            insulinCalculated = apsManager.roundBolus(amount: insulinCalculated)
+        }
+
+        debug(
+            .bolus,
+            "Simplified recommendation \(insulinCalculated) U: carbs \(input.carbs) g, fat/protein carbs \(input.fpuCarbs) g, CR \(input.carbRatio) g/U, correction \(correctionInsulin.rounded(toPlaces: 2)) U, IOB \(input.iob) U, unadjusted \(wholeCalc.rounded(toPlaces: 2)) U, adjusted \(factoredInsulin.rounded(toPlaces: 2)) U"
+        )
+
+        return CalculationResult(
+            insulinCalculated: insulinCalculated,
+            factoredInsulin: factoredInsulin,
+            wholeCalc: wholeCalc,
+            iobInsulinReduction: 0,
+            superBolusInsulin: superBolusInsulin,
+            targetDifference: input.currentBG - input.target,
+            targetDifferenceInsulin: correctionInsulin,
+            fifteenMinutesInsulin: 0,
+            wholeCob: mealCarbs,
+            wholeCobInsulin: carbInsulin
+        )
+    }
+
     /// Handles the complete bolus calculation process
     /// - Parameters:
     ///   - carbs: Amount of carbohydrates to be consumed
@@ -475,6 +608,7 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
     ///   - useSuperBolus: Whether to use super bolus calculation
     ///   - minPredBG: Minimum Predicted Glucose determined by Oref
     ///   - simulatedCOB: Optional simulated COB from backdated entries (if available)
+    ///   - options: Extra inputs used by the Simplified calculator
     /// - Returns: CalculationResult containing the calculated insulin dose and details
     func handleBolusCalculation(
         carbs: Decimal,
@@ -483,7 +617,8 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
         lastLoopDate: Date,
         minPredBG: Decimal? = nil,
         simulatedCOB: Int16? = nil,
-        isBackdated: Bool = false
+        isBackdated: Bool = false,
+        options: BolusCalculationOptions
     ) async -> CalculationResult {
         do {
             let input = try await prepareCalculationInput(
@@ -493,7 +628,8 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
                 lastLoopDate: lastLoopDate,
                 minPredBG: minPredBG,
                 simulatedCOB: simulatedCOB,
-                isBackdated: isBackdated
+                isBackdated: isBackdated,
+                options: options
             )
             let result = await calculateInsulin(input: input)
             return result
@@ -537,6 +673,9 @@ struct CalculationInput: Sendable {
     let maxCOB: Decimal // Maximum allowed COB to be used for rec. bolus calculation
     let minPredBG: Decimal // Minimum Predicted Glucose determined by Oref
     let lastLoopDate: Date // Date at which loop last completed successfully
+    var simplified: Bool = false // Simplified calculator: dose new carbs ÷ CR, no COB, trend or IOB subtraction
+    var addCorrection: Bool = false // Simplified calculator: add correction above target beyond IOB, never subtract
+    var fpuCarbs: Decimal = 0 // Simplified calculator: fat/protein carb equivalents dosed at mealtime
 }
 
 /// Results of the bolus calculation

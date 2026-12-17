@@ -102,6 +102,9 @@ extension Treatments {
                         unitsText: String(localized: "g", comment: "Units for carbs")
                     )
                     .focused($focusedField, equals: .fat)
+                    .onChange(of: state.fat) {
+                        if state.useSimplifiedCalculator { handleDebouncedInput() }
+                    }
                 }
 
                 Divider().foregroundStyle(.primary).fontWeight(.bold).frame(width: 10)
@@ -119,6 +122,9 @@ extension Treatments {
                         unitsText: String(localized: "g", comment: "Units for carbs")
                     )
                     .focused($focusedField, equals: .protein)
+                    .onChange(of: state.protein) {
+                        if state.useSimplifiedCalculator { handleDebouncedInput() }
+                    }
                 }
             }
         }
@@ -313,8 +319,20 @@ extension Treatments {
 
         /// Own view for Reduced Bolus / Super Bolus toggles, the recommendation readout and the Bolus field
         @ViewBuilder private var bolusSection: some View {
-            if state.fattyMeals || state.sweetMeals {
+            if state.fattyMeals || state.sweetMeals || state.useSimplifiedCalculator {
                 HStack(spacing: 10) {
+                    if state.useSimplifiedCalculator {
+                        Toggle(isOn: $state.addCorrection) {
+                            Text("Correction")
+                        }
+                        .toggleStyle(RadioButtonToggleStyle())
+                        .font(.footnote)
+                        .onChange(of: state.addCorrection) {
+                            Task {
+                                state.insulinCalculated = await state.calculateInsulin()
+                            }
+                        }
+                    }
                     if state.fattyMeals {
                         Toggle(isOn: $state.useFattyMealCorrectionFactor) {
                             Text("Reduced Bolus")
@@ -362,7 +380,7 @@ extension Treatments {
                 }
                 Spacer()
                 Button {
-                    state.amount = state.insulinCalculated
+                    state.useRecommendedBolus()
                 } label: {
                     HStack {
                         Text(state.insulinCalculated.formatted(.insulin))
@@ -401,6 +419,7 @@ extension Treatments {
                     unitsText: String(localized: "U", comment: "Units for bolus amount")
                 ).focused($focusedField, equals: .bolus)
                     .onChange(of: state.amount) {
+                        state.bolusAmountChanged()
                         Task {
                             await state.updateForecasts()
                         }
