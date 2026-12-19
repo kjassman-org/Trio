@@ -563,7 +563,25 @@ struct PopupView: View {
                         .secondaryStyle()
                 }
             }
+
+            // Row 5: Only when "Limit Bolus for Older Carbs" lowered the full bolus.
+            if let loopLimitedCalc = state.loopLimitedCalc {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("Limited for older carbs to")
+                        .secondaryStyle()
+                    Spacer()
+                    Text(insulinFormatter(loopLimitedCalc))
+                        .solutionStyle(loopLimitedCalc)
+                    Text("U")
+                        .secondaryStyle()
+                }
+            }
         }
+    }
+
+    /// Full bolus the factors are applied to: the limited value if "Limit Bolus for Older Carbs" applied.
+    private var fullBolus: Decimal {
+        state.loopLimitedCalc ?? state.wholeCalc
     }
 
     /// Card showing Super Bolus calculation (if selected by user).
@@ -629,7 +647,7 @@ struct PopupView: View {
 
                 // Row 2: Formula.
                 GridRow {
-                    Text(insulinFormatter(state.wholeCalc))
+                    Text(insulinFormatter(fullBolus))
                         .valueStyle()
                     Text("×")
                         .operatorStyle()
@@ -669,7 +687,7 @@ struct PopupView: View {
 
                 // Row 2: Formula.
                 GridRow {
-                    Text(insulinFormatter(state.wholeCalc)).valueStyle()
+                    Text(insulinFormatter(fullBolus)).valueStyle()
                     Text("×")
                         .operatorStyle()
                     Text(state.fraction.formatted(.wholePercent))
@@ -697,7 +715,7 @@ struct PopupView: View {
 
             // Case: (Full Bolus × Rec. Bolus %) + Super Bolus
             case (true, false):
-                if state.wholeCalc > 0 {
+                if fullBolus > 0 {
                     // Row 1: Header.
                     GridRow(alignment: .lastTextBaseline) {
                         Text("Full Bolus")
@@ -714,7 +732,7 @@ struct PopupView: View {
                     GridRow {
                         Text("(")
                             .operatorStyle()
-                        Text(insulinFormatter(state.wholeCalc)).valueStyle()
+                        Text(insulinFormatter(fullBolus)).valueStyle()
                         Text("×")
                             .operatorStyle()
                         Text(state.fraction.formatted(.wholePercent))
@@ -759,7 +777,7 @@ struct PopupView: View {
 
                     // Row 2: Formula.
                     GridRow {
-                        Text(insulinFormatter(state.wholeCalc)).valueStyle()
+                        Text(insulinFormatter(fullBolus)).valueStyle()
                         Text("+")
                             .operatorStyle()
                         Text(insulinFormatter(state.superBolusInsulin))

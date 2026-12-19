@@ -54,20 +54,22 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
     }
 
     /// Retrieves current settings from the SettingsManager
-    /// - Returns: Tuple containing units, fraction, fattyMealFactor, sweetMealFactor, and maxCarbs settings
+    /// - Returns: Tuple containing units, fraction, fattyMealFactor, sweetMealFactor, maxCarbs and limitOlderCarbsBolus settings
     private func getSettings() async -> (
         units: GlucoseUnits,
         fraction: Decimal,
         fattyMealFactor: Decimal,
         sweetMealFactor: Decimal,
-        maxCarbs: Decimal
+        maxCarbs: Decimal,
+        limitOlderCarbsBolus: Bool
     ) {
         return (
             units: settingsManager.settings.units,
             fraction: settingsManager.settings.overrideFactor,
             fattyMealFactor: settingsManager.settings.fattyMealFactor,
             sweetMealFactor: settingsManager.settings.sweetMealFactor,
-            maxCarbs: settingsManager.settings.maxCarbs
+            maxCarbs: settingsManager.settings.maxCarbs,
+            limitOlderCarbsBolus: settingsManager.settings.limitOlderCarbsBolus
         )
     }
 
@@ -202,6 +204,30 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
                 throw CoreDataError.fetchError(function: #function, file: #file)
             }
             return fetchedResults.map(\.objectID)
+        }
+    }
+
+    /// Sums the carbs logged in the last 30 minutes (fat/protein equivalents excluded).
+    /// The loop may not have seen these yet, so the calculator treats them like new carbs.
+    private func fetchRecentCarbs() async throws -> Decimal {
+        let context = CoreDataStack.shared.newTaskContext()
+        context.name = "fetchRecentCarbs"
+        let now = Date()
+        let results = try await CoreDataStack.shared.fetchEntitiesAsync(
+            ofType: CarbEntryStored.self,
+            onContext: context,
+            predicate: NSPredicate(
+                format: "isFPU == false AND carbs > 0 AND date >= %@ AND date <= %@",
+                now.addingTimeInterval(-30 * 60) as NSDate,
+                now as NSDate
+            ),
+            key: "date",
+            ascending: false
+        )
+
+        return await context.perform {
+            let entries = results as? [CarbEntryStored] ?? []
+            return Decimal(entries.reduce(0) { $0 + $1.carbs })
         }
     }
 
@@ -344,6 +370,15 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
             let effectiveCarbs = isBackdated ? 0 : carbs
             let effectiveCob = isBackdated ? simulatedCOB : bolusVars.cob
 
+            // Optional limit for older carbs (see calculateInsulin). Not used for backdated carbs:
+            // they are folded into a simulated COB that the loop's insulinReq does not know about yet.
+            let useLoopLimit = settings.limitOlderCarbsBolus && !isBackdated
+            let loopInsulinRequired: Decimal? = useLoopLimit ? bolusVars.insulinRequired : nil
+            var recentCarbs: Decimal = 0
+            if useLoopLimit {
+                recentCarbs = try await fetchRecentCarbs()
+            }
+
             return CalculationInput(
                 carbs: effectiveCarbs,
                 currentBG: glucoseVars.currentBG,
@@ -363,7 +398,9 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
                 maxIOB: maxIOB,
                 maxCOB: maxCOB,
                 minPredBG: minPredBG ?? bolusVars.minPredBG,
-                lastLoopDate: lastLoopDate
+                lastLoopDate: lastLoopDate,
+                loopInsulinRequired: loopInsulinRequired,
+                recentCarbs: recentCarbs
             )
         } catch {
             // Return default values in case of error
@@ -406,9 +443,28 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
             }
         }
 
+        // Optional "Limit Bolus for Older Carbs": COB is an estimate, and after a slow meal or while
+        // glucose is falling it can stay high long after the carbs were absorbed or covered. Instead of
+        // dosing all of it as COB ÷ CR, limit older carbs to the loop's own insulinReq, which already
+        // accounts for COB, IOB and the forecast. This can only lower a recommendation.
+        // - New carbs (entered now or logged in the last 30 min) are not limited.
+        // - A correction is never limited below what it would be without COB.
+        // - If glucose is below target, or will be in 15 min at the current trend, older carbs get no credit.
+        var loopLimitedCalc: Decimal?
+        if input.cob > 0, let loopInsulinRequired = input.loopInsulinRequired {
+            let newCarbsInsulin = min(input.carbs + input.recentCarbs, wholeCob) / input.carbRatio
+            let calcWithoutCob = wholeCalc - wholeCobInsulin // correction + trend - IOB
+            let headingBelowTarget = input.currentBG + input.deltaBG < input.target
+            let olderCarbsAllowance = headingBelowTarget ? calcWithoutCob : max(loopInsulinRequired, calcWithoutCob)
+            let limit = newCarbsInsulin + olderCarbsAllowance
+            if wholeCalc > limit {
+                loopLimitedCalc = limit
+            }
+        }
+
         // apply custom factor at the end of the calculations
         // apply custom factor if reduced bolus toggle in bolus calc config settings is on and the box for reduced bolus is checked (in RootView)
-        var factoredInsulin = wholeCalc
+        var factoredInsulin = loopLimitedCalc ?? wholeCalc
 
         // Apply Recommended Bolus Percentage (input.fraction) and if selected apply Reduced Bolus Percentage (input.fattyMealFactor)
         // If factoredInsulin is negative, though, don't apply either
@@ -449,9 +505,10 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
             insulinCalculated = apsManager.roundBolus(amount: insulinCalculated)
         }
 
+        let limitNote = loopLimitedCalc.map { ", limited for older carbs to \($0.rounded(toPlaces: 2)) U" } ?? ""
         debug(
             .bolus,
-            "Recommendation \(insulinCalculated) U: BG \(input.currentBG) mg/dL, delta \(input.deltaBG) mg/dL, target \(input.target) mg/dL, ISF \(input.isf) mg/dL/U, CR \(input.carbRatio) g/U, COB \(wholeCob) g, IOB \(input.iob) U, unadjusted \(wholeCalc.rounded(toPlaces: 2)) U, adjusted \(factoredInsulin.rounded(toPlaces: 2)) U"
+            "Recommendation \(insulinCalculated) U: BG \(input.currentBG) mg/dL, delta \(input.deltaBG) mg/dL, target \(input.target) mg/dL, ISF \(input.isf) mg/dL/U, CR \(input.carbRatio) g/U, COB \(wholeCob) g, IOB \(input.iob) U, unadjusted \(wholeCalc.rounded(toPlaces: 2)) U\(limitNote), adjusted \(factoredInsulin.rounded(toPlaces: 2)) U"
         )
 
         return CalculationResult(
@@ -464,7 +521,8 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
             targetDifferenceInsulin: targetDifferenceInsulin,
             fifteenMinutesInsulin: fifteenMinutesInsulin,
             wholeCob: wholeCob,
-            wholeCobInsulin: wholeCobInsulin
+            wholeCobInsulin: wholeCobInsulin,
+            loopLimitedCalc: loopLimitedCalc
         )
     }
 
@@ -510,7 +568,8 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
                 targetDifferenceInsulin: 0,
                 fifteenMinutesInsulin: 0,
                 wholeCob: 0,
-                wholeCobInsulin: 0
+                wholeCobInsulin: 0,
+                loopLimitedCalc: nil
             )
         }
     }
@@ -537,6 +596,8 @@ struct CalculationInput: Sendable {
     let maxCOB: Decimal // Maximum allowed COB to be used for rec. bolus calculation
     let minPredBG: Decimal // Minimum Predicted Glucose determined by Oref
     let lastLoopDate: Date // Date at which loop last completed successfully
+    var loopInsulinRequired: Decimal? // Loop's insulinReq; nil = don't limit older carbs (setting off or backdated carbs)
+    var recentCarbs: Decimal = 0 // Carbs logged in the last 30 minutes, dosed in full like new carbs
 }
 
 /// Results of the bolus calculation
@@ -551,4 +612,5 @@ struct CalculationResult: Sendable {
     let fifteenMinutesInsulin: Decimal // Trend-based insulin adjustment
     let wholeCob: Decimal // Total carbs (COB + new carbs)
     let wholeCobInsulin: Decimal // Insulin needed for total carbs
+    var loopLimitedCalc: Decimal? // Full bolus after "Limit Bolus for Older Carbs"; nil when the limit did not apply
 }
