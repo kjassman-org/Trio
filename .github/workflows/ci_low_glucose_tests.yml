@@ -55,14 +55,20 @@ jobs:
   # iOS app test host. Mirrors the build/test steps of unit_tests.yml, without caching.
   app-tests:
     name: App tests (GlucoseNativeConversionTests)
-    runs-on: xcode-27
-    timeout-minutes: 120
-    env:
-      DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=27.0"
+    # Same runner and steps as the fork's earlier app-test workflows that passed
+    # (verify_simplified_bolus.yml). The xcode-27 label lost its runner twice
+    # during package resolution.
+    runs-on: macos-26
+    timeout-minutes: 180
 
     steps:
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+      - name: Select newest Xcode (27 preferred, as on Trio CI)
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$XCODE" ] && XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          echo "::notice title=Xcode::$(xcodebuild -version | head -1)"
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -70,76 +76,46 @@ jobs:
           fetch-depth: 1
           submodules: recursive
 
-      - name: Boot simulator
+      - name: Pick simulator
         run: |
-          UDID=$(xcrun simctl list -j devices available | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
-          print(next(d["udid"] for d in devices if d["name"] == "iPhone 17"))
-          ')
-          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
-          xcrun simctl boot "$UDID"
+          xcrun simctl list devices available -j > devices.json
+          IPHONE_ID=$(python3 -c 'import json
+          d = json.load(open("devices.json"))["devices"]
+          runtimes = sorted((rt for rt in d if "iOS" in rt), key=lambda rt: [int(x) for x in rt.rsplit("-", 2)[-2:] if x.isdigit()])
+          print(next(dev["udid"] for rt in reversed(runtimes) for dev in d[rt] if "iPhone" in dev["name"]))')
+          echo "IPHONE_ID=$IPHONE_ID" >> "$GITHUB_ENV"
 
-      # A cold resolve hung for 2h on the first run with no log kept. Bound each
-      # attempt, use system git, stream output, and retry once.
       - name: Resolve Swift packages
-        timeout-minutes: 60
-        env:
-          GIT_TERMINAL_PROMPT: "0"
         run: |
-          set -o pipefail
-          for attempt in 1 2; do
-            echo "::group::Resolve attempt $attempt"
-            # 25 min per attempt (macOS has no coreutils timeout; perl alarm kills on expiry)
-            if perl -e 'alarm shift; exec @ARGV' 1500 xcodebuild -resolvePackageDependencies \
-                -workspace Trio.xcworkspace \
-                -scheme "Trio Tests" \
-                -scmProvider system \
-                -onlyUsePackageVersionsFromResolvedFile 2>&1 | tee -a xcodebuild-resolve.log; then
-              echo "::endgroup::"; exit 0
-            fi
-            echo "::endgroup::"
-            echo "Resolve attempt $attempt failed or timed out"
-          done
-          exit 1
-
-      - name: Build for testing
-        run: |
-          set -o pipefail
-          xcodebuild build-for-testing \
-            -workspace Trio.xcworkspace \
-            -scheme "Trio Tests" \
-            -destination "$DESTINATION" \
-            -onlyUsePackageVersionsFromResolvedFile \
-            -disableAutomaticPackageResolution \
-            -scmProvider system \
-            -skipPackagePluginValidation \
-            -skipMacroValidation \
-            -quiet \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            CODE_SIGN_IDENTITY="-" \
-            CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            2>&1 | tee xcodebuild-build.log
-
-      - name: Surface build errors
-        if: failure()
-        run: grep -nE "error:|BUILD FAILED|PhaseScriptExecution failed" xcodebuild-build.log | tail -n 80 || true
-
-      - name: Wait for simulator boot
-        run: xcrun simctl bootstatus "$SIM_UDID" -b
+          xcodebuild -resolvePackageDependencies -workspace Trio.xcworkspace -scheme "Trio Tests" \
+            -onlyUsePackageVersionsFromResolvedFile
 
       - name: Run GlucoseNativeConversionTests
         run: |
           set -o pipefail
-          xcodebuild test-without-building \
-            -workspace Trio.xcworkspace \
-            -scheme "Trio Tests" \
-            -destination "$DESTINATION" \
+          xcodebuild test -workspace Trio.xcworkspace -scheme "Trio Tests" -destination "platform=iOS Simulator,id=$IPHONE_ID" \
             -only-testing:TrioTests/GlucoseNativeConversionTests \
-            -parallel-testing-enabled NO \
-            2>&1 | tee xcodebuild-test.log
+            -onlyUsePackageVersionsFromResolvedFile -skipPackagePluginValidation -skipMacroValidation \
+            -parallel-testing-enabled NO -resultBundlePath Results.xcresult \
+            COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" 2>&1 | tee xcodebuild-test.log
+
+      - name: Report results
+        if: always()
+        run: |
+          xcrun xcresulttool get test-results tests --path Results.xcresult --compact > tests.json 2>/dev/null || exit 0
+          python3 - <<'PY'
+          import json
+          lines = []
+          def walk(n):
+              if n.get("nodeType") == "Test Case":
+                  lines.append(f'{n.get("result")} - {n.get("name")}')
+              for c in n.get("children", []):
+                  walk(c)
+          for n in json.load(open("tests.json")).get("testNodes", []):
+              walk(n)
+          print("::notice title=GlucoseNativeConversionTests::" + "%0A".join(lines))
+          PY
 
       - name: Upload logs
         if: always()
