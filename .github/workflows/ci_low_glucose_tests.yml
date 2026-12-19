@@ -1,0 +1,49 @@
+name: CI - low glucose fix tests
+
+# CI-only branch: runs the algorithm test suite for the BG < 38 fix with
+# `swift test` (no simulator or app build). Not intended for upstream.
+on:
+  push:
+    branches: [ci/low-glucose-tests]
+  workflow_dispatch:
+
+jobs:
+  algorithm-tests:
+    name: Algorithm tests (swift test)
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Build algorithm package and tests
+        run: time swift build --package-path AlgorithmPackage --build-tests
+
+      - name: Run new early-exit tests
+        run: |
+          set -o pipefail
+          swift test --package-path AlgorithmPackage --skip-build \
+            --filter DetermineBasalEarlyExitTests 2>&1 | tee early-exit.log
+
+      - name: Run full algorithm suite (incl. parity goldens)
+        if: always()
+        run: |
+          set -o pipefail
+          time swift test --package-path AlgorithmPackage --skip-build 2>&1 | tee full-suite.log
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: algorithm-test-logs
+          path: "*.log"
+          if-no-files-found: ignore
