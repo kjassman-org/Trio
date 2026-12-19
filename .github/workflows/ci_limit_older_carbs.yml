@@ -162,6 +162,28 @@ jobs:
           issues=$(grep -hE ': error: |Expectation failed|✘' xcodebuild-*-tests.log 2>/dev/null | head -n 40)
           if [ -n "$issues" ]; then echo "::error title=Test issues::$(echo "$issues" | join)"; fi
 
+      # The Xcode build skips SwiftFormat when CI=true, so run the project's
+      # own script here and show any formatting changes in this PR's files.
+      - name: SwiftFormat check (files changed in this PR)
+        if: always()
+        run: |
+          CI=false SRCROOT="$PWD" sh scripts/swiftformat.sh > swiftformat.log 2>&1 || { tail -n 30 swiftformat.log; exit 1; }
+          files="Trio/Sources/Services/BolusCalculator/BolusCalculationManager.swift
+          Trio/Sources/Models/TrioSettings.swift
+          Trio/Sources/Modules/BolusCalculatorConfig/BolusCalculatorStateModel.swift
+          Trio/Sources/Modules/BolusCalculatorConfig/View/BolusCalculatorConfigRootView.swift
+          Trio/Sources/Modules/Settings/SettingItems.swift
+          Trio/Sources/Modules/SettingsExport/SettingsExportStateModel.swift
+          Trio/Sources/Modules/Treatments/TreatmentsStateModel.swift
+          Trio/Sources/Modules/Treatments/View/PopupView.swift
+          TrioTests/BolusCalculatorTests/LimitOlderCarbsBolusTests.swift"
+          git diff -- $files | tee swiftformat-changes.diff
+          if [ -s swiftformat-changes.diff ]; then
+            echo "::error title=SwiftFormat::Formatting changes needed in: $(git diff --name-only -- $files | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "::notice title=SwiftFormat::No formatting changes needed"
+
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v6
