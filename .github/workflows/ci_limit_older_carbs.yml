@@ -11,14 +11,18 @@ on:
 jobs:
   app-tests:
     name: App tests
-    runs-on: xcode-27
-    timeout-minutes: 180
-    env:
-      DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=27.0"
+    # Stock macOS runner: full app builds have finished here in 20-35 min,
+    # while they stalled on the xcode-27 runner.
+    runs-on: macos-26
+    timeout-minutes: 150
 
     steps:
-      - name: Select Xcode version
-        run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+      - name: Select newest Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          echo "::notice title=Xcode::$(xcodebuild -version | head -1)"
 
       - name: Checkout code
         uses: actions/checkout@v5
@@ -26,14 +30,33 @@ jobs:
           fetch-depth: 1
           submodules: recursive
 
-      - name: Boot simulator
+      # Same workaround as earlier verify workflows: a dev test expression that
+      # older Xcode cannot type-check in time. Only applied if still needed.
+      - name: Annotate a dev test expression (only if still needed)
         run: |
-          UDID=$(xcrun simctl list -j devices available | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
-          print(next(d["udid"] for d in devices if d["name"] == "iPhone 17"))
-          ')
+          python3 - <<'PY2'
+          p = "TrioTests/TherapyProfileTests/TherapyProfileManagerTests.swift"
+          s = open(p).read()
+          old = "        let fullDay = (0 ..< 48).map { ($0 * 1800, (Double($0 + 1) * 5).rounded() / 100) }\n"
+          new = ("        let fullDay: [(Int, Double)] = (0 ..< 48).map { index -> (Int, Double) in\n"
+                 "            (index * 1800, (Double(index + 1) * 5).rounded() / 100)\n"
+                 "        }\n")
+          if old in s:
+              open(p, "w").write(s.replace(old, new))
+              print("::notice title=Type annotation::applied")
+          else:
+              print("::notice title=Type annotation::not needed")
+          PY2
+
+      - name: Pick and boot simulator
+        run: |
+          xcrun simctl list devices available -j > devices.json
+          UDID=$(python3 -c 'import json
+          d = json.load(open("devices.json"))["devices"]
+          runtimes = sorted((rt for rt in d if "iOS" in rt), key=lambda rt: [int(x) for x in rt.rsplit("-", 2)[-2:] if x.isdigit()])
+          print(next(dev["udid"] for rt in reversed(runtimes) for dev in d[rt] if "iPhone" in dev["name"]))')
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          echo "DESTINATION=platform=iOS Simulator,id=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
 
       - name: Resolve Swift packages
@@ -54,7 +77,6 @@ jobs:
             -disableAutomaticPackageResolution \
             -skipPackagePluginValidation \
             -skipMacroValidation \
-            -quiet \
             COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGN_STYLE=Manual \
@@ -74,10 +96,11 @@ jobs:
       - name: Files changed by the build (formatting)
         if: always()
         run: |
-          git diff --stat
-          git diff > build-changes.diff
+          ignore=':(exclude)TrioTests/TherapyProfileTests/TherapyProfileManagerTests.swift'
+          git diff --stat -- . "$ignore"
+          git diff -- . "$ignore" > build-changes.diff
           if [ -s build-changes.diff ]; then
-            echo "::warning title=Build changed files::$(git diff --stat | awk 'BEGIN{ORS="%0A"}1')"
+            echo "::warning title=Build changed files::$(git diff --stat -- . "$ignore" | awk 'BEGIN{ORS="%0A"}1')"
           fi
 
       - name: Wait for simulator boot
