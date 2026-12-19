@@ -50,3 +50,84 @@ jobs:
           name: algorithm-test-logs
           path: "*.log"
           if-no-files-found: ignore
+
+  # GlucoseStorage is app code, outside the algorithm package, so its tests need the
+  # iOS app test host. Mirrors the build/test steps of unit_tests.yml, without caching.
+  app-tests:
+    name: App tests (GlucoseNativeConversionTests)
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      DESTINATION: "platform=iOS Simulator,name=iPhone 17,OS=27.0"
+
+    steps:
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Boot simulator
+        run: |
+          UDID=$(xcrun simctl list -j devices available | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-27-0"]
+          print(next(d["udid"] for d in devices if d["name"] == "iPhone 17"))
+          ')
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -workspace Trio.xcworkspace \
+            -scheme "Trio Tests" \
+            -onlyUsePackageVersionsFromResolvedFile
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -workspace Trio.xcworkspace \
+            -scheme "Trio Tests" \
+            -destination "$DESTINATION" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -disableAutomaticPackageResolution \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            -quiet \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            2>&1 | tee xcodebuild-build.log
+
+      - name: Surface build errors
+        if: failure()
+        run: grep -nE "error:|BUILD FAILED|PhaseScriptExecution failed" xcodebuild-build.log | tail -n 80 || true
+
+      - name: Wait for simulator boot
+        run: xcrun simctl bootstatus "$SIM_UDID" -b
+
+      - name: Run GlucoseNativeConversionTests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -workspace Trio.xcworkspace \
+            -scheme "Trio Tests" \
+            -destination "$DESTINATION" \
+            -only-testing:TrioTests/GlucoseNativeConversionTests \
+            -parallel-testing-enabled NO \
+            2>&1 | tee xcodebuild-test.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: app-test-logs
+          path: "xcodebuild-*.log"
+          if-no-files-found: ignore
