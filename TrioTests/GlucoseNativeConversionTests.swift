@@ -163,6 +163,23 @@ import Testing
         #expect(native.first?.sgv == nil, "Manual entries must not populate the `sgv` field")
     }
 
+    @Test("Manual entries below 39 reach the algorithm floored at 39") func testManualLowFlooredAt39() async throws {
+        // 38 is what 2.1 mmol/L converts to; the algorithm treats a raw 38 as a CGM error code
+        await insertGlucose(glucose: 38, isManual: true, date: fixedDate(minutesAgo: 0), direction: nil, id: uuid(1))
+        await insertGlucose(glucose: 14, isManual: true, date: fixedDate(minutesAgo: 5), direction: nil, id: uuid(2))
+        await insertGlucose(glucose: 39, isManual: true, date: fixedDate(minutesAgo: 10), direction: nil, id: uuid(3))
+
+        for shouldSmoothGlucose in [false, true] {
+            let native = try await nativeBloodGlucose(shouldSmoothGlucose: shouldSmoothGlucose)
+            #expect(native.map(\.glucose) == [39, 39, 39], "smoothing \(shouldSmoothGlucose)")
+            #expect(native.allSatisfy { $0.sgv == nil })
+        }
+
+        // only the algorithm's copy is floored; the stored value is what the user entered
+        let stored = try await testContext.perform { try self.fetchRowsNewestFirst().map(\.glucose) }
+        #expect(stored == [38, 14, 39])
+    }
+
     @Test("Direction variants and nil map identically") func testDirectionVariants() async throws {
         await insertGlucose(glucose: 110, isManual: false, date: fixedDate(minutesAgo: 0), direction: "TripleUp", id: uuid(1))
         await insertGlucose(glucose: 111, isManual: false, date: fixedDate(minutesAgo: 5), direction: "FortyFiveUp", id: uuid(2))
