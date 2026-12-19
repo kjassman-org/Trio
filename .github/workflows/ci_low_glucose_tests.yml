@@ -80,12 +80,28 @@ jobs:
           echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
 
+      # A cold resolve hung for 2h on the first run with no log kept. Bound each
+      # attempt, use system git, stream output, and retry once.
       - name: Resolve Swift packages
+        timeout-minutes: 60
+        env:
+          GIT_TERMINAL_PROMPT: "0"
         run: |
-          xcodebuild -resolvePackageDependencies \
-            -workspace Trio.xcworkspace \
-            -scheme "Trio Tests" \
-            -onlyUsePackageVersionsFromResolvedFile
+          set -o pipefail
+          for attempt in 1 2; do
+            echo "::group::Resolve attempt $attempt"
+            # 25 min per attempt (macOS has no coreutils timeout; perl alarm kills on expiry)
+            if perl -e 'alarm shift; exec @ARGV' 1500 xcodebuild -resolvePackageDependencies \
+                -workspace Trio.xcworkspace \
+                -scheme "Trio Tests" \
+                -scmProvider system \
+                -onlyUsePackageVersionsFromResolvedFile 2>&1 | tee -a xcodebuild-resolve.log; then
+              echo "::endgroup::"; exit 0
+            fi
+            echo "::endgroup::"
+            echo "Resolve attempt $attempt failed or timed out"
+          done
+          exit 1
 
       - name: Build for testing
         run: |
@@ -96,6 +112,7 @@ jobs:
             -destination "$DESTINATION" \
             -onlyUsePackageVersionsFromResolvedFile \
             -disableAutomaticPackageResolution \
+            -scmProvider system \
             -skipPackagePluginValidation \
             -skipMacroValidation \
             -quiet \
