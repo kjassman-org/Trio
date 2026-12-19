@@ -62,6 +62,8 @@ extension Treatments {
         var wholeCobInsulin: Decimal = 0
         var iobInsulinReduction: Decimal = 0
         var wholeCalc: Decimal = 0
+        /// Full bolus after "Limit Bolus for Older Carbs"; nil when the limit did not apply.
+        var loopLimitedCalc: Decimal?
         var factoredInsulin: Decimal = 0
         var insulinCalculated: Decimal = 0
         var dosingMode: DosingMode = .open
@@ -495,6 +497,7 @@ extension Treatments {
                 iobInsulinReduction = result.iobInsulinReduction
                 superBolusInsulin = result.superBolusInsulin
                 wholeCalc = result.wholeCalc
+                loopLimitedCalc = result.loopLimitedCalc
                 factoredInsulin = result.factoredInsulin
                 fifteenMinInsulin = result.fifteenMinutesInsulin
             }

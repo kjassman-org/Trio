@@ -143,6 +143,40 @@ extension BolusCalculatorConfig {
 
                 SettingInputSection(
                     decimalValue: $decimalPlaceholder,
+                    booleanValue: $state.limitOlderCarbsBolus,
+                    shouldDisplayHint: $shouldDisplayHint,
+                    selectedVerboseHint: Binding(
+                        get: { selectedVerboseHint },
+                        set: {
+                            selectedVerboseHint = $0.map { AnyView($0) }
+                            hintLabel = String(localized: "Limit Bolus for Older Carbs")
+                        }
+                    ),
+                    units: state.units,
+                    type: .boolean,
+                    label: String(localized: "Limit Bolus for Older Carbs"),
+                    miniHint: String(
+                        localized: "Don't let carbs already on board push the bolus above what the loop thinks is needed."
+                    ),
+                    verboseHint: VStack(alignment: .leading, spacing: 10) {
+                        Text("Default: OFF").bold()
+                        Text(
+                            "Normally the bolus calculator doses for all carbs on board (COB ÷ CR). COB is an estimate: after a slow meal, or when glucose is falling, it can stay high for hours after the carbs were absorbed or already covered by boluses and SMBs. The calculator can then recommend a large bolus even when you enter no new carbs."
+                        )
+                        Text(
+                            "When this is on, insulin for carbs already on board is limited to the loop's own \"insulin required\", which already accounts for COB, IOB and the glucose forecast."
+                        )
+                        Text(
+                            "Carbs you are entering now, and carbs logged in the last 30 minutes, are not limited. A correction for high glucose is never reduced below what it would be with no carbs on board. If glucose is below target, or heading there within 15 minutes, carbs already on board are ignored and IOB counts in full. This setting can only lower a recommendation, never raise it."
+                        )
+                        Text(
+                            "Example with a carb ratio of 10 g/U: 100 g lunch, 6 U given up front, 85 g still on board. You add a 10 g drink. Without this setting the calculator suggests about 5 U. With it, 1 U for the drink plus the loop's insulin required (say 1.2 U) = 2.2 U."
+                        )
+                    }
+                )
+
+                SettingInputSection(
+                    decimalValue: $decimalPlaceholder,
                     booleanValue: $state.confirmBolusWhenVeryLowGlucose,
                     shouldDisplayHint: $shouldDisplayHint,
                     selectedVerboseHint: Binding(

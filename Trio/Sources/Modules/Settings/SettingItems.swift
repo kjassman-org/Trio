@@ -227,6 +227,7 @@ enum SettingItems {
                 "Reduced Bolus Factor",
                 "Enable Super Bolus",
                 "Super Bolus Factor",
+                "Limit Bolus for Older Carbs",
                 "Very Low Glucose Warning"
             ],
             scrollTargetLabels: [
