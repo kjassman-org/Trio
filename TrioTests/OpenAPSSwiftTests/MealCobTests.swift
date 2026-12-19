@@ -224,4 +224,54 @@ import Testing
 
         #expect(result.carbsAbsorbed.isWithin(0.01, of: 3.75))
     }
+
+    // MARK: - Carb ratio schedule
+
+    /// Carbs absorbed for a 10:30 meal followed by a steady rise, read at 11:30, with no insulin on board.
+    /// Per-reading carb impact (mg/dL): 10:45–10:55 → 5, 5, 10; 11:00–11:30 → 10, 10, 5, 5, 3, 3, 3.
+    /// With ISF 40, each reading absorbs `impact * carbRatio / 40` grams.
+    func carbsAbsorbedAfterLateMorningMeal(carbRatios: CarbRatios?, currentCarbRatio: Decimal) throws -> Decimal {
+        let mealTime = Calendar.current.date(from: DateComponents(year: 2016, month: 6, day: 19, hour: 10, minute: 30))!
+        var clock = mealTime.addingTimeInterval(60 * 60)
+        let glucoseValues = [100, 105, 110, 115, 120, 130, 140, 150, 155, 160, 160, 160, 160]
+
+        var profile = createBasicProfile()
+        profile.carbRatio = currentCarbRatio
+        profile.carbRatios = carbRatios
+
+        return try MealCob.detectCarbAbsorption(
+            clock: &clock,
+            glucose: createGlucoseData(startTime: mealTime, values: glucoseValues),
+            pumpHistory: [],
+            basalProfile: createBasalProfile(),
+            profile: &profile,
+            mealDate: mealTime,
+            carbImpactDate: nil
+        ).carbsAbsorbed
+    }
+
+    @Test("should use the carb ratio scheduled at each reading") func usesCarbRatioScheduledAtEachReading() async throws {
+        let schedule = CarbRatios(
+            units: .grams,
+            schedule: [
+                CarbRatioEntry(start: "00:00:00", offset: 0, ratio: 10),
+                CarbRatioEntry(start: "11:00:00", offset: 660, ratio: 20)
+            ]
+        )
+
+        // Before 11:00: 20 mg/dL * 10 / 40 = 5 g. From 11:00: 39 mg/dL * 20 / 40 = 19.5 g.
+        // The result must not depend on which ratio is current when the loop runs.
+        let beforeChange = try carbsAbsorbedAfterLateMorningMeal(carbRatios: schedule, currentCarbRatio: 10)
+        let afterChange = try carbsAbsorbedAfterLateMorningMeal(carbRatios: schedule, currentCarbRatio: 20)
+
+        #expect(beforeChange.isWithin(0.01, of: 24.5))
+        #expect(afterChange.isWithin(0.01, of: 24.5))
+    }
+
+    @Test("should use the profile carb ratio when there is no schedule") func usesProfileCarbRatioWithoutSchedule() async throws {
+        // 59 mg/dL * 10 / 40 = 14.75 g
+        let absorbed = try carbsAbsorbedAfterLateMorningMeal(carbRatios: nil, currentCarbRatio: 10)
+
+        #expect(absorbed.isWithin(0.01, of: 14.75))
+    }
 }

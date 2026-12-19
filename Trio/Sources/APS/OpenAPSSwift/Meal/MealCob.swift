@@ -289,7 +289,13 @@ struct MealCob {
 
             // Calculate carbs absorbed
             if bgTime > mealDate {
-                guard let carbRatio = profile.carbRatio else {
+                // Use the carb ratio scheduled at bgTime, like ISF above. oref0's cob.js uses the
+                // current ratio here, which re-scales all past absorption when the scheduled ratio
+                // changes mid-meal and makes COB jump although nothing new was absorbed.
+                let scheduledCarbRatio = profile.carbRatios.flatMap {
+                    Carbs.carbRatioLookup(carbRatio: $0, now: bgTime)
+                }
+                guard let carbRatio = scheduledCarbRatio ?? profile.carbRatio else {
                     throw CobError.missingCarbRatioInProfile
                 }
 
