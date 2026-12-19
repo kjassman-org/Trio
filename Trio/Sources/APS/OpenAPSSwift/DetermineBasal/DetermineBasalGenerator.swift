@@ -614,9 +614,10 @@ enum DeterminationGenerator {
         guard profile.profileTarget(trioCustomOrefVariables: trioCustomOrefVariables) != nil else {
             throw DeterminationError.invalidProfileTarget
         }
-        // No lower bound, matching oref: BG <= 10 and 38 are CGM error codes, handled by
-        // handleTempBasalCases (cancel high temps); 11-37 mg/dL are real readings, typically a
-        // manual fingerstick, and must reach the dosing logic so it can zero-temp.
+        // No lower bound, matching oref: oref treats 38 and BG <= 10 as CGM error states, handled
+        // by handleTempBasalCases (cancel high temps), and 11-37 mg/dL as real readings that reach
+        // the dosing logic and zero-temp. (Trio floors CGM and manual values at 39 before they get
+        // here; this keeps the port faithful rather than failing the loop on a low value.)
         if glucoseStatus.glucose > 600 {
             throw DeterminationError.glucoseOutOfRange(glucose: glucoseStatus.glucose)
         }

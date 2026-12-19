@@ -18,7 +18,7 @@ extension History.RootView {
 
     @ViewBuilder func addGlucoseView() -> some View {
         let limitLow: Decimal = state.units == .mgdL ? Decimal(14) : 14.asMmolL
-        let limitHigh: Decimal = state.units == .mgdL ? Decimal(720) : 720.asMmolL
+        let limitHigh: Decimal = state.units == .mgdL ? Decimal(600) : 600.asMmolL // the algorithm rejects glucose above 600 mg/dL
 
         NavigationView {
             VStack {

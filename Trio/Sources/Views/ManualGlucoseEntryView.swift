@@ -29,7 +29,7 @@ struct ManualGlucoseEntryView: View {
 
     var body: some View {
         let limitLow: Decimal = units == .mgdL ? Decimal(14) : 14.asMmolL
-        let limitHigh: Decimal = units == .mgdL ? Decimal(720) : 720.asMmolL
+        let limitHigh: Decimal = units == .mgdL ? Decimal(600) : 600.asMmolL // the algorithm rejects glucose above 600 mg/dL
 
         NavigationView {
             VStack {

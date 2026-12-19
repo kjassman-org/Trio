@@ -500,13 +500,22 @@ final class BaseGlucoseStorage: GlucoseStorage, Injectable {
     /// smoothing is on and a valid non-zero smoothed CGM value exists, otherwise the raw value
     /// (finger pricks/manual entries always use the raw value — cf.
     /// https://github.com/nightscout/Trio/issues/1054).
+    ///
+    /// Manual entries are floored at `Config.minimumGlucose` (39 mg/dL), as CGM readings are on
+    /// storage. The entry screen accepts real lows down to 14 mg/dL, and the algorithm treats 38
+    /// (2.1 mmol/L after conversion) and values of 10 or below as CGM error codes. Flooring keeps a
+    /// genuine low fingerstick on the low-glucose-suspend path instead of the error path. Only the
+    /// algorithm's copy is floored; the stored and displayed value stays what the user entered.
     static func algorithmGlucoseValue(
         for glucose: GlucoseStored,
         shouldSmoothGlucose: Bool,
         roundingBehavior: NSDecimalNumberHandler
     ) -> Int16 {
+        if glucose.isManual {
+            return max(glucose.glucose, Int16(Config.minimumGlucose))
+        }
         if shouldSmoothGlucose {
-            if !glucose.isManual, let smoothedGlucose = glucose.smoothedGlucose, smoothedGlucose != 0 {
+            if let smoothedGlucose = glucose.smoothedGlucose, smoothedGlucose != 0 {
                 return smoothedGlucose.rounding(accordingToBehavior: roundingBehavior).int16Value
             } else {
                 return glucose.glucose
