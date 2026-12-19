@@ -36,6 +36,9 @@ jobs:
 
       - name: Run full algorithm suite (incl. parity goldens)
         if: always()
+        env:
+          # The golden parity suite skips itself unless run in this zone
+          TZ: Europe/Berlin
         run: |
           set -o pipefail
           time swift test --package-path AlgorithmPackage --skip-build 2>&1 | tee full-suite.log
