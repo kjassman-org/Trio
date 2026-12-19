@@ -208,6 +208,137 @@ import Testing
         #expect(result?.reason.contains("Replacing high temp basal") == true)
     }
 
+    /// A real BG between 11 and 37 mg/dL (e.g. a manual fingerstick) must reach the dosing logic
+    /// and zero-temp, as in oref, rather than failing the determination and leaving a high temp running.
+    /// Expected values are from oref JS determine-basal with the same inputs.
+    @Test("should zero temp, not fail, for a real BG below 38") func zeroTempForBGBelow38() throws {
+        let (
+            profile,
+            preferences,
+            _,
+            iobData,
+            mealData,
+            autosensData,
+            _,
+            microBolusAllowed,
+            trioCustomOrefVariables,
+            currentTime
+        ) = createDefaultInputs()
+        let glucoseStatus = GlucoseStatus(
+            delta: -5,
+            glucose: 32,
+            noise: 1,
+            shortAvgDelta: -5,
+            longAvgDelta: -4,
+            date: currentTime,
+            lastCalIndex: nil,
+            device: "test"
+        )
+
+        let currentTemp = TempBasal(duration: 30, rate: 1.5, temp: .absolute, timestamp: currentTime)
+
+        let result = try DeterminationGenerator.determineBasal(
+            profile: profile,
+            preferences: preferences,
+            currentTemp: currentTemp,
+            iobData: iobData,
+            mealData: mealData,
+            autosensData: autosensData,
+            glucoseStatus: glucoseStatus,
+            microBolusAllowed: microBolusAllowed,
+            trioCustomOrefVariables: trioCustomOrefVariables,
+            currentTime: currentTime
+        )
+
+        #expect(result?.rate == 0)
+        #expect(result?.duration == 120)
+        #expect(result?.reason.contains("minGuardBG") == true)
+    }
+
+    @Test("should cancel high temp if BG is 10 or below") func cancelHighTempBGAtMost10() throws {
+        let (
+            profile,
+            preferences,
+            _,
+            iobData,
+            mealData,
+            autosensData,
+            _,
+            microBolusAllowed,
+            trioCustomOrefVariables,
+            currentTime
+        ) = createDefaultInputs()
+        let glucoseStatus = GlucoseStatus(
+            delta: -5,
+            glucose: 5,
+            noise: 1,
+            shortAvgDelta: -5,
+            longAvgDelta: -4,
+            date: currentTime,
+            lastCalIndex: nil,
+            device: "test"
+        )
+
+        let currentTemp = TempBasal(duration: 30, rate: 1.5, temp: .absolute, timestamp: currentTime)
+
+        let result = try DeterminationGenerator.determineBasal(
+            profile: profile,
+            preferences: preferences,
+            currentTemp: currentTemp,
+            iobData: iobData,
+            mealData: mealData,
+            autosensData: autosensData,
+            glucoseStatus: glucoseStatus,
+            microBolusAllowed: microBolusAllowed,
+            trioCustomOrefVariables: trioCustomOrefVariables,
+            currentTime: currentTime
+        )
+
+        #expect(result?.rate == profile.currentBasal)
+        #expect(result?.duration == 30)
+        #expect(result?.reason.contains("Replacing high temp basal") == true)
+    }
+
+    @Test("should still fail for BG above 600") func failForBGAbove600() throws {
+        let (
+            profile,
+            preferences,
+            currentTemp,
+            iobData,
+            mealData,
+            autosensData,
+            _,
+            microBolusAllowed,
+            trioCustomOrefVariables,
+            currentTime
+        ) = createDefaultInputs()
+        let glucoseStatus = GlucoseStatus(
+            delta: 5,
+            glucose: 601,
+            noise: 1,
+            shortAvgDelta: 5,
+            longAvgDelta: 4,
+            date: currentTime,
+            lastCalIndex: nil,
+            device: "test"
+        )
+
+        #expect(throws: DeterminationError.glucoseOutOfRange(glucose: 601)) {
+            _ = try DeterminationGenerator.determineBasal(
+                profile: profile,
+                preferences: preferences,
+                currentTemp: currentTemp,
+                iobData: iobData,
+                mealData: mealData,
+                autosensData: autosensData,
+                glucoseStatus: glucoseStatus,
+                microBolusAllowed: microBolusAllowed,
+                trioCustomOrefVariables: trioCustomOrefVariables,
+                currentTime: currentTime
+            )
+        }
+    }
+
     // Test 3 from JS
     @Test("should shorten long zero temp if BG data is too old") func shortenLongZeroTempTooOldBG() throws {
         let (

@@ -614,8 +614,10 @@ enum DeterminationGenerator {
         guard profile.profileTarget(trioCustomOrefVariables: trioCustomOrefVariables) != nil else {
             throw DeterminationError.invalidProfileTarget
         }
-        // we have to allow 38 values so that we can cancel high temps
-        if glucoseStatus.glucose < 38 || glucoseStatus.glucose > 600 {
+        // No lower bound, matching oref: BG <= 10 and 38 are CGM error codes, handled by
+        // handleTempBasalCases (cancel high temps); 11-37 mg/dL are real readings, typically a
+        // manual fingerstick, and must reach the dosing logic so it can zero-temp.
+        if glucoseStatus.glucose > 600 {
             throw DeterminationError.glucoseOutOfRange(glucose: glucoseStatus.glucose)
         }
         guard let _ = iobData else {
